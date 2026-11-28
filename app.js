@@ -221,6 +221,7 @@ function renderEnvironmentBanner() {
 
   const boundGroupId = String(AppState.config.family_group_id || '').trim();
   const { inClient, contextType, groupId } = AppState.liffEnv;
+  const isInGroupChat = inClient && ['group', 'room'].includes(contextType);
 
   if (AppState.isMockMode) {
     banner.classList.add('tone-sage');
@@ -230,7 +231,13 @@ function renderEnvironmentBanner() {
     return;
   }
 
-  if (!boundGroupId && inClient && contextType === 'group' && groupId) {
+  // 已在 LINE 群組內，但因未掛載 Bot 導致 LINE 隱藏 groupId → 直接隱藏橫幅（不影響一鍵發送戰報）
+  if (isInGroupChat && !groupId) {
+    banner.classList.add('hidden');
+    return;
+  }
+
+  if (!boundGroupId && isInGroupChat && groupId) {
     banner.classList.add('tone-sage');
     iconEl.className = 'fa-solid fa-link';
     titleEl.textContent = '尚未綁定雙人家庭群組';
@@ -245,12 +252,12 @@ function renderEnvironmentBanner() {
     return;
   }
 
-  if (boundGroupId && inClient && contextType === 'group' && groupId === boundGroupId) {
+  if (boundGroupId && isInGroupChat && groupId === boundGroupId) {
     banner.classList.add('hidden');
     return;
   }
 
-  if (boundGroupId && inClient && contextType === 'group' && groupId !== boundGroupId) {
+  if (boundGroupId && isInGroupChat && groupId !== boundGroupId) {
     banner.classList.add('tone-warn');
     iconEl.className = 'fa-solid fa-triangle-exclamation';
     titleEl.textContent = '目前不在已綁定的家庭群組中';
@@ -269,25 +276,6 @@ function renderEnvironmentBanner() {
   iconEl.className = 'fa-solid fa-arrow-up-right-from-square';
   titleEl.textContent = '非家庭群組內開啟（已切換降級模式）';
   descEl.textContent = '打卡仍可正常記錄點數；若要一鍵自動發送群組戰報，請從雙人 LINE 群組置頂連結開啟。';
-}
-
-async function handleBindGroup(groupId, forceOverwrite, btnEl) {
-  btnEl.disabled = true;
-  btnEl.textContent = '綁定中...';
-  try {
-    const res = await callGasApi('bind_family_group', {
-      group_id: groupId,
-      force_overwrite: forceOverwrite
-    });
-    AppState.config.family_group_id = res.family_group_id;
-    Toast.show('家庭群組綁定成功！', 'success');
-    renderEnvironmentBanner();
-    renderStatsView();
-  } catch (err) {
-    Toast.show(`綁定失敗：${err.message}`, 'error');
-    btnEl.disabled = false;
-    btnEl.textContent = forceOverwrite ? '改綁此群組' : '綁定此群組';
-  }
 }
 
 /* ============================================================
