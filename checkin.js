@@ -515,27 +515,22 @@ const CheckinModule = (() => {
     }
 
     const flexMsg = buildFlexReportMessage(summary);
-    const { inClient, contextType, groupId } = AppState.liffEnv;
-    const boundGroupId = String(AppState.config.family_group_id || '').trim();
-
-    const isTargetGroup =
-      inClient &&
-      ['group', 'room'].includes(contextType) &&
-      (!boundGroupId || !groupId || groupId === boundGroupId);
+    const { inClient, contextType } = AppState.liffEnv;
+    const canDirectSend = inClient && ['group', 'room', 'utou'].includes(contextType);
 
     try {
-      if (isTargetGroup) {
+      if (canDirectSend) {
         await liff.sendMessages([flexMsg]);
-        Toast.show('戰報卡片已一鍵發送至家庭群組', 'success');
+        Toast.show('戰報卡片已發送至當前聊天室', 'success');
       } else if (liff.isApiAvailable('shareTargetPicker')) {
         const res = await liff.shareTargetPicker([flexMsg]);
         if (res) {
-          Toast.show('已分享戰報卡片給家庭群組', 'success');
+          Toast.show('已分享戰報卡片', 'success');
         } else {
           Toast.show('已取消分享卡片，點數仍已安全保存', 'info');
         }
       } else {
-        Toast.show('點數已保存！從雙人 LINE 群組開啟可自動發送戰報卡片', 'warn', 3800);
+        Toast.show('點數已保存！從 LINE 群組內開啟可自動發送戰報卡片', 'warn', 3800);
       }
     } catch (err) {
       console.warn('[Flex Send Warning]', err);
