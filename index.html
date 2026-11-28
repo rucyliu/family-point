@@ -157,6 +157,8 @@
 
       <!-- ==================== TAB 3：家事定價 ==================== -->
       <section id="view-pricing" class="tab-view hidden" data-tab="pricing">
+        <!-- 4 階段操作指引進度條 -->
+        <div id="pricing-stepper-card" class="card card-stepper"></div>
         <!-- 子頁籤切換：項目管理 vs 盲配定價 -->
         <div class="pricing-toolbar">
           <div class="segmented-control">
@@ -218,15 +220,14 @@
         <div class="card">
           <div class="card-head">
             <h2 id="stats-month-title" class="card-title">本月點數統計</h2>
-            <span class="tag">單位：點數</span>
           </div>
           <div id="members-overview" class="members-overview"></div>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h2 class="card-title">系統與群組狀態</h2>
-            <span id="group-bind-badge" class="tag">未綁定</span>
+            <h2 class="card-title">系統狀態</h2>
+            <span id="send-mode-badge" class="tag">偵測中</span>
           </div>
           <dl class="meta-kv-list">
             <div class="meta-kv-row">
@@ -238,8 +239,8 @@
               <dd id="meta-member-count">-- / 2</dd>
             </div>
             <div class="meta-kv-row">
-              <dt>家庭群組 ID</dt>
-              <dd id="meta-group-id" class="mono-ellipsis">尚未綁定</dd>
+              <dt>戰報發送模式</dt>
+              <dd id="meta-send-mode">偵測中</dd>
             </div>
             <div class="meta-kv-row">
               <dt>最後同步時間</dt>
@@ -411,6 +412,36 @@
         </button>
       </div>
       <div id="appreciate-modal-body" class="appreciate-body"></div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 4：AI 估算相對倍數確認說明 ==================== -->
+  <div id="ai-confirm-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3 class="card-title">
+          <i class="fa-solid fa-wand-magic-sparkles" style="color:var(--accent-sage);"></i> AI 估算相對倍數說明
+        </h3>
+        <button id="btn-close-ai-modal" class="icon-btn" type="button" aria-label="關閉">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-form">
+        <p class="card-desc">
+          此功能會將目前所有家事名稱與工作內容送交 AI，以<strong>「外包給專業家政人員的單次合理薪資比例」</strong>為客觀基準，對照已鎖定的單一錨點（1.0x）算出每項家事的建議難度倍數。
+        </p>
+        <ul class="ai-explain-list">
+          <li><strong>用途：</strong>替雙方建立客觀的初始參考值，省去從零填寫分數的麻煩。</li>
+          <li><strong>安全保證：</strong>僅會更新 AI 建議基準與尚未提交者的滑桿預設值，不會覆蓋已送出的盲配或歷史打卡點數。</li>
+          <li><strong>微調彈性：</strong>估算完成後，兩人仍可各自依真實體感在盲配頁自由調整倍數。</li>
+        </ul>
+        <div class="modal-actions">
+          <button id="btn-cancel-ai-run" class="btn" type="button">先不要</button>
+          <button id="btn-confirm-ai-run" class="btn btn-primary" type="button">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> 了解，開始估算
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 
