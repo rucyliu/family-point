@@ -173,6 +173,10 @@ const CheckinModule = (() => {
         const cycleProgress = item.max_per_cycle > 1
           ? `<span class="tag">已打 ${item.used_count}/${item.max_per_cycle}</span>`
           : '';
+        const descText = String(item.description || '').trim();
+        const descHtml = descText
+          ? `<p class="check-desc">${escapeHtml(descText)}</p>`
+          : '';
 
         return `
           <div class="check-row ${selected ? 'is-selected' : ''}" data-toggle-cid="${item.chore_id}">
@@ -182,6 +186,7 @@ const CheckinModule = (() => {
                 ${escapeHtml(item.title)}
                 ${item.time_slot ? `<span class="tag" style="margin-left:4px;">${escapeHtml(item.time_slot)}</span>` : ''}
               </span>
+              ${descHtml}
               <div class="check-badges">
                 <span class="tag">${modeTag}</span>
                 ${cycleProgress}
