@@ -515,8 +515,8 @@ const CheckinModule = (() => {
 
     const isTargetGroup =
       inClient &&
-      contextType === 'group' &&
-      (!boundGroupId || groupId === boundGroupId);
+      ['group', 'room'].includes(contextType) &&
+      (!boundGroupId || !groupId || groupId === boundGroupId);
 
     try {
       if (isTargetGroup) {
