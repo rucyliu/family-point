@@ -1369,3 +1369,27 @@ body {
   color: var(--accent-sage);
   font-weight: 600;
 }
+
+/* ---------- 打卡列：工作內容／驗收清單小字 ---------- */
+.check-row {
+  align-items: flex-start;
+}
+
+.check-box {
+  margin-top: 2px;
+}
+
+.check-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin: 2px 0 3px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-line);
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.check-row.is-selected .check-desc {
+  border-left-color: rgba(124, 138, 118, 0.45);
+}
