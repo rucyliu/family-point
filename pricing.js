@@ -1,0 +1,722 @@
+/**
+ * ============================================================
+ * pricing.js
+ * 家事管理 CRUD、單一錨點、AI 估價與雙人盲配模組（MVP 完整版）
+ * ============================================================
+ */
+
+const PricingModule = (() => {
+  const state = {
+    mode: 'manage',      // 'manage' | 'allocate'
+    serverState: null,   // get_pricing_state 回傳值
+    draftMultipliers: {},// { chore_id: 1.2 } 前端滑桿暫存值
+    aiReasons: {},       // { chore_id: '理由...' }
+    isLoading: false
+  };
+
+  function estimateMonthlyFreq(chore) {
+    const maxPer = Math.max(1, Number(chore.max_per_cycle) || 1);
+    switch (chore.reset_type) {
+      case 'daily': return 30 * maxPer;
+      case 'weekly': return Math.round(4.3 * maxPer * 10) / 10;
+      case 'monthly': return maxPer;
+      case 'cooldown': {
+        const days = Math.max(1, Number(chore.cooldown_days) || 7);
+        return Math.round((30 / days) * maxPer * 10) / 10;
+      }
+      default: return 30;
+    }
+  }
+
+  function calcPoints(multiplier, anchorPoints) {
+    return Math.max(1, Math.round((Number(multiplier) || 1) * (Number(anchorPoints) || 10)));
+  }
+
+  function resetLabel(chore) {
+    const map = {
+      daily: '每日',
+      weekly: '每週',
+      monthly: '每月',
+      cooldown: `每 ${chore.cooldown_days || 7} 天`
+    };
+    const base = map[chore.reset_type] || '每日';
+    const maxPer = Number(chore.max_per_cycle) || 1;
+    return maxPer > 1 ? `${base}上限 ${maxPer} 次` : base;
+  }
+
+  function isAnchorChore(chore) {
+    const anchorId = state.serverState?.anchor_chore_id || AppState.config.anchor_chore_id;
+    return (
+      String(chore.chore_id) === String(anchorId) ||
+      chore.is_anchor === true ||
+      String(chore.is_anchor).toUpperCase() === 'TRUE'
+    );
+  }
+
+  async function loadState(silent = false) {
+    if (AppState.isMockMode) {
+      applyServerState(buildMockPricingState());
+      return;
+    }
+    if (state.isLoading) return;
+    state.isLoading = true;
+    try {
+      const data = await callGasApi('get_pricing_state', {});
+      applyServerState(data);
+    } catch (err) {
+      if (!silent) Toast.show(`讀取定價狀態失敗：${err.message}`, 'error');
+    } finally {
+      state.isLoading = false;
+    }
+  }
+
+  function applyServerState(data) {
+    state.serverState = data;
+    if (data.ai_reasons) {
+      state.aiReasons = { ...state.aiReasons, ...data.ai_reasons };
+    }
+
+    AppState.chores = data.chores || [];
+    AppState.config.anchor_chore_id = data.anchor_chore_id;
+    AppState.config.anchor_points = String(data.anchor_points);
+    AppState.config.active_version_id = data.version_id;
+    AppState.config.current_phase = data.current_phase;
+    AppState.config.next_editable_date = data.next_editable_date;
+
+    (data.chores || []).forEach(c => {
+      const cid = String(c.chore_id);
+      if (isAnchorChore(c)) {
+        state.draftMultipliers[cid] = 1.0;
+      } else if (data.my_allocations && data.my_allocations[cid]) {
+        state.draftMultipliers[cid] = Number(data.my_allocations[cid].multiplier) || 1.0;
+      } else if (state.draftMultipliers[cid] === undefined) {
+        state.draftMultipliers[cid] = Number(c.ai_multiplier) || 1.0;
+      }
+    });
+
+    renderHeader();
+    renderCheckinView();
+    render();
+  }
+
+  function renderFromBootstrap() {
+    if (!state.serverState) {
+      renderAnchorCard();
+      renderManageList(AppState.chores || []);
+      if (AppState.activeTab === 'pricing') loadState(true);
+    } else {
+      render();
+    }
+  }
+
+  function render() {
+    const s = state.serverState;
+    if (!s) return;
+
+    document.getElementById('pricing-version-tag').textContent = s.version_id || 'v1';
+
+    const badgeDot = document.getElementById('pricing-badge-dot');
+    const needAttention = (s.partner_submitted && !s.my_submitted) || (s.both_submitted && s.current_phase !== 'active');
+    badgeDot.classList.toggle('hidden', !needAttention);
+
+    document.getElementById('pricing-panel-manage').classList.toggle('hidden', state.mode !== 'manage');
+    document.getElementById('pricing-panel-allocate').classList.toggle('hidden', state.mode !== 'allocate');
+
+    renderAnchorCard();
+    renderManageList(s.chores || []);
+    renderBlindStatusCard(s);
+    renderAllocateList(s);
+  }
+
+  function renderAnchorCard() {
+    const chores = state.serverState?.chores || AppState.chores || [];
+    const anchorPts = Number(state.serverState?.anchor_points || AppState.config.anchor_points) || 10;
+    const anchorChore = chores.find(c => isAnchorChore(c));
+
+    document.getElementById('anchor-points-badge').textContent = `${anchorPts} 點數`;
+    const summaryEl = document.getElementById('anchor-summary');
+
+    if (anchorChore) {
+      const slot = anchorChore.time_slot ? `（${anchorChore.time_slot}）` : '';
+      summaryEl.textContent =
+        `已鎖定基準：「${anchorChore.title}${slot}」= ${anchorPts} 點數（1.0x）。其他家事皆相對於此項調整倍數。`;
+    } else {
+      summaryEl.textContent =
+        '尚未指定錨點家事。請先新增家事並將最有共識的一項設為單一錨點（1.0x），即可啟用 AI 估價與盲配。';
+    }
+  }
+
+  function renderManageList(chores) {
+    const listEl = document.getElementById('pricing-manage-list');
+    if (chores.length === 0) {
+      listEl.innerHTML = `
+        <div class="empty-state">
+          <i class="fa-regular fa-note-sticky"></i>
+          <p>尚未建立家事項目。<br>點擊右上角「新增家事」，雙方皆可自由加入平常負責的家事。</p>
+        </div>
+      `;
+      return;
+    }
+
+    const anchorPts = Number(state.serverState?.anchor_points || AppState.config.anchor_points) || 10;
+
+    listEl.innerHTML = chores.map(c => {
+      const anchor = isAnchorChore(c);
+      const pts = Number(c.final_points) || calcPoints(c.ai_multiplier || 1, anchorPts);
+      const ptsLabel = Number(c.final_points) ? `${pts} 點數` : `AI 預估 ${pts} 點數`;
+
+      return `
+        <div class="chore-row">
+          <div class="chore-main">
+            <span class="chore-name">
+              ${anchor ? '<i class="fa-solid fa-anchor" style="color:var(--accent-sage);margin-right:4px;"></i>' : ''}
+              ${escapeHtml(c.title)}
+              ${c.time_slot ? `<span class="tag" style="margin-left:4px;">${escapeHtml(c.time_slot)}</span>` : ''}
+            </span>
+            <span class="chore-meta">
+              <span>${c.task_mode === 'assigned' ? '排班必做' : '彈性公共'}</span>
+              <span>·</span>
+              <span>${resetLabel(c)}</span>
+              <span>·</span>
+              <span style="color:var(--accent-sage);font-weight:600;">${ptsLabel}</span>
+            </span>
+          </div>
+          <div class="chore-row-actions">
+            <button class="btn-ghost-icon" type="button" data-action="edit" data-id="${c.chore_id}" title="編輯">
+              <i class="fa-regular fa-pen-to-square"></i>
+            </button>
+            ${anchor ? '' : `
+              <button class="btn-ghost-icon danger" type="button" data-action="archive" data-id="${c.chore_id}" title="封存">
+                <i class="fa-regular fa-trash-can"></i>
+              </button>
+            `}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-action="edit"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const chore = chores.find(x => String(x.chore_id) === btn.dataset.id);
+        if (chore) openChoreModal(chore);
+      });
+    });
+    listEl.querySelectorAll('[data-action="archive"]').forEach(btn => {
+      btn.addEventListener('click', () => handleArchiveChore(btn.dataset.id));
+    });
+  }
+
+  function renderBlindStatusCard(s) {
+    const card = document.getElementById('blind-status-card');
+    const myName = AppState.currentUser?.display_name || '我';
+    const partnerName = s.partner_joined ? s.partner_name : '待第二位成員加入';
+
+    let headline = '雙人盲配進行中';
+    let desc = '在雙方都點選「提交我的盲配」前，彼此不會看到對方的設定數值。';
+    let tagHtml = '<span class="tag">保密中</span>';
+
+    if (s.is_locked_by_cooldown) {
+      headline = '定價已鎖定生效中';
+      desc = `為避免頻繁更動造成帳務混亂，下次開放修改日為 ${s.next_editable_date}。`;
+      tagHtml = '<span class="tag tag-sage">冷卻保護</span>';
+    } else if (!s.partner_joined) {
+      headline = '等待另一位家人加入系統';
+      desc = '你可以先調整並提交自己的倍數；另一位家人從雙人群組點開連結加入後即可進行揭曉。';
+      tagHtml = '<span class="tag tag-warn">1 / 2 人</span>';
+    } else if (s.both_submitted) {
+      headline = s.divergence_count > 0 ? `雙方已揭曉（有 ${s.divergence_count} 項建議聊聊）` : '雙方已揭曉，達成高度共識！';
+      desc = s.divergence_count > 0
+        ? '標紅項目代表兩人給分差距達 2 倍以上，建議聊聊彼此的體感負擔後再重新提交或直接採平均值鎖定。'
+        : '所有項目差距皆在合理範圍內，確認無誤即可鎖定平均點數並啟用家事。';
+      tagHtml = s.divergence_count > 0
+        ? `<span class="tag tag-warn">分歧 ${s.divergence_count} 項</span>`
+        : '<span class="tag tag-sage">已揭曉</span>';
+    }
+
+    card.innerHTML = `
+      <div class="card-head">
+        <h2 class="card-title"><i class="fa-solid fa-eye-slash"></i> ${escapeHtml(headline)}</h2>
+        ${tagHtml}
+      </div>
+      <p class="card-desc">${escapeHtml(desc)}</p>
+      <div class="blind-status-grid">
+        <div class="blind-pill ${s.my_submitted ? 'done' : ''}">
+          <span><i class="fa-solid fa-circle" style="font-size:8px;color:${AppState.currentUser?.theme_color || '#7A90A4'};margin-right:5px;"></i>${escapeHtml(myName)}</span>
+          <strong>${s.my_submitted ? '已提交' : '填寫中'}</strong>
+        </div>
+        <div class="blind-pill ${s.partner_submitted ? 'done' : ''}">
+          <span><i class="fa-solid fa-circle" style="font-size:8px;color:${s.partner_color || '#C49678'};margin-right:5px;"></i>${escapeHtml(partnerName)}</span>
+          <strong>${s.partner_joined ? (s.partner_submitted ? '已提交' : '未提交') : '未加入'}</strong>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAllocateList(s) {
+    const listEl = document.getElementById('pricing-allocate-list');
+    const footerEl = document.getElementById('allocate-footer-actions');
+    const nonAnchorChores = (s.chores || []).filter(c => !isAnchorChore(c));
+    const anchorPts = Number(s.anchor_points) || 10;
+
+    if (!s.anchor_chore_id) {
+      listEl.innerHTML = `
+        <div class="empty-state">
+          <i class="fa-solid fa-anchor"></i>
+          <p>請先於「項目管理」指定一件單一錨點家事，才能開始相對倍數盲配。</p>
+        </div>
+      `;
+      footerEl.innerHTML = '';
+      return;
+    }
+
+    if (nonAnchorChores.length === 0) {
+      listEl.innerHTML = `
+        <div class="empty-state">
+          <i class="fa-solid fa-sliders"></i>
+          <p>除錨點外尚無其他家事項目，請先至「項目管理」新增。</p>
+        </div>
+      `;
+      footerEl.innerHTML = '';
+      return;
+    }
+
+    const disabledAttr = s.is_locked_by_cooldown ? 'disabled' : '';
+    const myColor = AppState.currentUser?.theme_color || '#7A90A4';
+    const partnerColor = s.partner_color || '#C49678';
+
+    listEl.innerHTML = nonAnchorChores.map(c => {
+      const cid = String(c.chore_id);
+      const mult = state.draftMultipliers[cid] ?? (Number(c.ai_multiplier) || 1.0);
+      const myPts = calcPoints(mult, anchorPts);
+      const monthFreq = estimateMonthlyFreq(c);
+      const estMonthPts = Math.round(myPts * monthFreq);
+      const comp = s.both_submitted && s.comparison ? s.comparison[cid] : null;
+      const aiReason = state.aiReasons[cid] || '';
+
+      let revealHtml = '';
+      if (comp) {
+        revealHtml = `
+          <div class="reveal-box">
+            <div class="reveal-row">
+              <div class="reveal-members">
+                <span class="reveal-chip">
+                  <i class="fa-solid fa-circle" style="font-size:7px;color:${myColor};"></i>
+                  我：${comp.my_multiplier.toFixed(1)}x
+                </span>
+                <span class="reveal-chip">
+                  <i class="fa-solid fa-circle" style="font-size:7px;color:${partnerColor};"></i>
+                  ${escapeHtml(s.partner_name)}：${comp.partner_multiplier.toFixed(1)}x
+                </span>
+              </div>
+              <strong style="color:var(--text-primary);">
+                平均 ${comp.avg_multiplier.toFixed(2)}x → ${comp.suggested_points} 點數
+              </strong>
+            </div>
+            ${comp.has_divergence ? `
+              <div>
+                <span class="tag tag-warn">
+                  <i class="fa-solid fa-comments"></i> 差距 ${comp.divergence_ratio} 倍 · 建議聊聊彼此感受
+                </span>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="alloc-card ${comp?.has_divergence ? 'has-divergence' : ''}" data-cid="${cid}">
+          <div class="alloc-top">
+            <div class="chore-main">
+              <span class="chore-name">
+                ${escapeHtml(c.title)}
+                ${c.time_slot ? `<span class="tag" style="margin-left:4px;">${escapeHtml(c.time_slot)}</span>` : ''}
+              </span>
+              <span class="chore-meta">
+                <span>${resetLabel(c)}（約 ${monthFreq} 次/月）</span>
+                <span>·</span>
+                <span>AI 基準 ${Number(c.ai_multiplier || 1).toFixed(1)}x</span>
+              </span>
+            </div>
+            <div class="alloc-pts-box">
+              <div class="alloc-pts-main" data-pts-for="${cid}">${myPts} 點數</div>
+              <div class="alloc-pts-monthly" data-month-for="${cid}">預估月產出 ${estMonthPts} 點數</div>
+            </div>
+          </div>
+
+          ${aiReason ? `<div class="ai-note"><i class="fa-solid fa-wand-magic-sparkles"></i> ${escapeHtml(aiReason)}</div>` : ''}
+
+          <div class="slider-row">
+            <button class="step-btn" type="button" data-step="-0.1" data-cid="${cid}" ${disabledAttr}>−</button>
+            <input
+              class="mult-slider"
+              type="range"
+              min="0.2"
+              max="4.0"
+              step="0.1"
+              value="${mult}"
+              data-slider-for="${cid}"
+              ${disabledAttr}
+            />
+            <button class="step-btn" type="button" data-step="0.1" data-cid="${cid}" ${disabledAttr}>+</button>
+            <span class="mult-readout" data-mult-for="${cid}">${mult.toFixed(1)}x</span>
+          </div>
+
+          ${revealHtml}
+        </div>
+      `;
+    }).join('');
+
+    const updateCardDisplay = (cid, newVal) => {
+      const clamped = Math.max(0.2, Math.min(4.0, Math.round(newVal * 10) / 10));
+      state.draftMultipliers[cid] = clamped;
+      const chore = nonAnchorChores.find(x => String(x.chore_id) === cid);
+      const pts = calcPoints(clamped, anchorPts);
+      const monthPts = Math.round(pts * estimateMonthlyFreq(chore));
+
+      const slider = listEl.querySelector(`[data-slider-for="${cid}"]`);
+      if (slider) slider.value = clamped;
+      listEl.querySelector(`[data-mult-for="${cid}"]`).textContent = `${clamped.toFixed(1)}x`;
+      listEl.querySelector(`[data-pts-for="${cid}"]`).textContent = `${pts} 點數`;
+      listEl.querySelector(`[data-month-for="${cid}"]`).textContent = `預估月產出 ${monthPts} 點數`;
+    };
+
+    listEl.querySelectorAll('.mult-slider').forEach(input => {
+      input.addEventListener('input', () => {
+        updateCardDisplay(input.dataset.sliderFor, Number(input.value));
+      });
+    });
+
+    listEl.querySelectorAll('.step-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cid = btn.dataset.cid;
+        const curr = state.draftMultipliers[cid] ?? 1.0;
+        updateCardDisplay(cid, curr + Number(btn.dataset.step));
+      });
+    });
+
+    if (s.is_locked_by_cooldown) {
+      footerEl.innerHTML = `<span class="micro-note">定價鎖定至 ${escapeHtml(s.next_editable_date)}，歷史打卡點數不受未來修改影響。</span>`;
+    } else if (s.current_phase === 'active' && s.both_submitted && !s.next_editable_date) {
+      footerEl.innerHTML = `
+        <button id="btn-start-new-round" class="btn" type="button">開啟新定價版本</button>
+        <button id="btn-submit-alloc" class="btn" type="button">重新提交我的調整</button>
+        <button id="btn-finalize-pricing" class="btn btn-primary" type="button">套用平均點數並鎖定 30 天</button>
+      `;
+    } else {
+      footerEl.innerHTML = `
+        <button id="btn-save-draft-alloc" class="btn" type="button">暫存草稿</button>
+        <button id="btn-submit-alloc" class="btn ${s.both_submitted ? '' : 'btn-primary'}" type="button">
+          ${s.my_submitted ? '更新並重新提交' : '提交我的盲配'}
+        </button>
+        ${s.both_submitted ? `
+          <button id="btn-finalize-pricing" class="btn btn-primary" type="button">
+            <i class="fa-solid fa-lock"></i> 鎖定平均點數並啟用
+          </button>
+        ` : ''}
+      `;
+    }
+
+    document.getElementById('btn-save-draft-alloc')?.addEventListener('click', () => submitAllocations(false));
+    document.getElementById('btn-submit-alloc')?.addEventListener('click', () => submitAllocations(true));
+    document.getElementById('btn-finalize-pricing')?.addEventListener('click', finalizePricing);
+    document.getElementById('btn-start-new-round')?.addEventListener('click', startNewRound);
+  }
+
+  async function submitAllocations(isSubmit) {
+    const chores = state.serverState?.chores || [];
+    const allocations = chores.map(c => ({
+      chore_id: c.chore_id,
+      multiplier: isAnchorChore(c) ? 1.0 : (state.draftMultipliers[c.chore_id] ?? Number(c.ai_multiplier) ?? 1.0)
+    }));
+
+    const btn = document.getElementById(isSubmit ? 'btn-submit-alloc' : 'btn-save-draft-alloc');
+    if (btn) btn.disabled = true;
+
+    try {
+      const data = await callGasApi('submit_allocations', {
+        allocations,
+        is_submitted: isSubmit
+      });
+      applyServerState(data);
+      Toast.show(
+        isSubmit
+          ? (data.both_submitted ? '雙方都已提交！已揭曉平均點數' : '已提交盲配，等待對方完成後同步揭曉')
+          : '已暫存配點草稿',
+        'success'
+      );
+    } catch (err) {
+      Toast.show(err.message, 'error');
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function finalizePricing() {
+    const btn = document.getElementById('btn-finalize-pricing');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '鎖定啟用中...';
+    }
+    try {
+      const res = await callGasApi('finalize_pricing', { cooldown_days: 30 });
+      applyServerState(res.pricing_state);
+      if (res.bootstrap) applyBootstrapData(res.bootstrap, false);
+      if (window.CheckinModule) await window.CheckinModule.loadState(true);
+      Toast.show('點數已鎖定並正式啟用！可前往「今日打卡」開始使用', 'success', 3600);
+    } catch (err) {
+      Toast.show(err.message, 'error');
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function startNewRound() {
+    try {
+      const data = await callGasApi('start_new_pricing_round', {});
+      state.draftMultipliers = {};
+      applyServerState(data);
+      Toast.show(`已開啟新一輪盲配版本（${data.version_id}）`, 'success');
+    } catch (err) {
+      Toast.show(err.message, 'error');
+    }
+  }
+
+  async function runAiEstimate() {
+    const btn = document.getElementById('btn-ai-estimate');
+    btn.disabled = true;
+    const origHtml = btn.innerHTML;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Gemini 估算中...';
+
+    try {
+      const data = await callGasApi('ai_estimate_multipliers', {});
+      (data.chores || []).forEach(c => {
+        if (!data.my_submitted && !isAnchorChore(c)) {
+          state.draftMultipliers[c.chore_id] = Number(c.ai_multiplier) || 1.0;
+        }
+      });
+      applyServerState(data);
+      Toast.show('AI 外包相對倍數估算完成！已切換至盲配頁檢視', 'success');
+      switchPricingMode('allocate');
+    } catch (err) {
+      Toast.show(err.message, 'error', 4200);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
+
+  async function handleArchiveChore(choreId) {
+    try {
+      const data = await callGasApi('archive_chore', { chore_id: choreId });
+      applyServerState(data);
+      Toast.show('已封存該家事項目', 'info');
+    } catch (err) {
+      Toast.show(err.message, 'error');
+    }
+  }
+
+  /* ---------- 新增／編輯家事 Modal 與即時去重 ---------- */
+  function openChoreModal(chore = null) {
+    const backdrop = document.getElementById('chore-modal-backdrop');
+    document.getElementById('chore-modal-title').textContent = chore ? '編輯家事項目' : '新增家事項目';
+    document.getElementById('cf-chore-id').value = chore?.chore_id || '';
+    document.getElementById('cf-title').value = chore?.title || '';
+    document.getElementById('cf-time-slot').value = chore?.time_slot || '';
+    document.getElementById('cf-desc').value = chore?.description || '';
+    document.getElementById('cf-task-mode').value = chore?.task_mode || 'assigned';
+    document.getElementById('cf-reset-type').value = chore?.reset_type || 'daily';
+    document.getElementById('cf-max-cycle').value = chore?.max_per_cycle || 1;
+    document.getElementById('cf-cooldown-days').value = chore?.cooldown_days || 7;
+    document.getElementById('cf-penalty-ratio').value = chore?.penalty_ratio ?? 1;
+    document.getElementById('cf-bounty-pct').value = chore?.bounty_daily_pct ?? 10;
+    document.getElementById('cf-is-anchor').checked = chore ? isAnchorChore(chore) : (AppState.chores.length === 0);
+
+    syncChoreFormVisibility();
+    checkLocalDuplicate();
+    backdrop.classList.remove('hidden');
+    document.getElementById('cf-title').focus();
+  }
+
+  function closeChoreModal() {
+    document.getElementById('chore-modal-backdrop').classList.add('hidden');
+  }
+
+  function syncChoreFormVisibility() {
+    const mode = document.getElementById('cf-task-mode').value;
+    const reset = document.getElementById('cf-reset-type').value;
+    document.getElementById('cf-cooldown-group').classList.toggle('hidden', reset !== 'cooldown');
+    document.getElementById('cf-penalty-group').classList.toggle('hidden', mode !== 'assigned');
+    document.getElementById('cf-bounty-group').classList.toggle('hidden', mode !== 'open_pool');
+  }
+
+  function checkLocalDuplicate() {
+    const editingId = document.getElementById('cf-chore-id').value;
+    const title = document.getElementById('cf-title').value.trim().toLowerCase();
+    const slot = document.getElementById('cf-time-slot').value.trim().toLowerCase();
+    const key = `${title}||${slot}`;
+    const chores = state.serverState?.chores || AppState.chores || [];
+
+    const isDup = Boolean(title) && chores.some(c =>
+      String(c.chore_id) !== editingId &&
+      `${String(c.title || '').trim().toLowerCase()}||${String(c.time_slot || '').trim().toLowerCase()}` === key
+    );
+
+    document.getElementById('cf-dup-warning').classList.toggle('hidden', !isDup);
+    document.getElementById('btn-submit-chore').disabled = isDup;
+  }
+
+  async function onSubmitChoreForm(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btn-submit-chore');
+    btn.disabled = true;
+    btn.textContent = '儲存中...';
+
+    try {
+      const payload = {
+        chore_id: document.getElementById('cf-chore-id').value,
+        title: document.getElementById('cf-title').value.trim(),
+        time_slot: document.getElementById('cf-time-slot').value.trim(),
+        description: document.getElementById('cf-desc').value.trim(),
+        task_mode: document.getElementById('cf-task-mode').value,
+        reset_type: document.getElementById('cf-reset-type').value,
+        max_per_cycle: Number(document.getElementById('cf-max-cycle').value) || 1,
+        cooldown_days: Number(document.getElementById('cf-cooldown-days').value) || 7,
+        penalty_ratio: Number(document.getElementById('cf-penalty-ratio').value),
+        bounty_daily_pct: Number(document.getElementById('cf-bounty-pct').value),
+        is_anchor: document.getElementById('cf-is-anchor').checked
+      };
+
+      const data = await callGasApi('save_chore', payload);
+      applyServerState(data);
+      closeChoreModal();
+      Toast.show(payload.chore_id ? '家事項目已更新' : '已新增家事項目', 'success');
+    } catch (err) {
+      Toast.show(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '儲存家事';
+    }
+  }
+
+  /* ---------- 單一錨點基準設定 Modal ---------- */
+  function openAnchorModal() {
+    const chores = state.serverState?.chores || AppState.chores || [];
+    if (chores.length === 0) {
+      Toast.show('請先新增至少一項家事，再設定錨點基準', 'warn');
+      return;
+    }
+
+    const selectEl = document.getElementById('af-chore-select');
+    const currAnchorId = state.serverState?.anchor_chore_id || AppState.config.anchor_chore_id;
+    selectEl.innerHTML = chores.map(c => {
+      const slot = c.time_slot ? `（${c.time_slot}）` : '';
+      return `<option value="${c.chore_id}" ${String(c.chore_id) === String(currAnchorId) ? 'selected' : ''}>${escapeHtml(c.title + slot)}</option>`;
+    }).join('');
+
+    document.getElementById('af-anchor-points').value =
+      Number(state.serverState?.anchor_points || AppState.config.anchor_points) || 10;
+    document.getElementById('anchor-modal-backdrop').classList.remove('hidden');
+  }
+
+  function closeAnchorModal() {
+    document.getElementById('anchor-modal-backdrop').classList.add('hidden');
+  }
+
+  async function onSubmitAnchorForm(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btn-submit-anchor');
+    btn.disabled = true;
+    try {
+      const data = await callGasApi('set_anchor_chore', {
+        chore_id: document.getElementById('af-chore-select').value,
+        anchor_points: Number(document.getElementById('af-anchor-points').value) || 10
+      });
+      applyServerState(data);
+      closeAnchorModal();
+      Toast.show('單一錨點基準已鎖定更新', 'success');
+    } catch (err) {
+      Toast.show(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function switchPricingMode(mode) {
+    state.mode = mode;
+    document.querySelectorAll('[data-pricing-mode]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.pricingMode === mode);
+    });
+    render();
+  }
+
+  function buildMockPricingState() {
+    return {
+      version_id: 'v1',
+      current_phase: 'setup',
+      anchor_chore_id: 'c_anchor_demo',
+      anchor_points: 10,
+      next_editable_date: '',
+      is_locked_by_cooldown: false,
+      partner_joined: true,
+      partner_name: '預覽成員 B',
+      partner_color: '#C49678',
+      my_submitted: true,
+      partner_submitted: true,
+      both_submitted: true,
+      divergence_count: 1,
+      chores: AppState.chores,
+      my_allocations: {
+        c_demo_2: { multiplier: 0.6, allocated_points: 6, is_submitted: true },
+        c_demo_3: { multiplier: 2.4, allocated_points: 24, is_submitted: true }
+      },
+      partner_allocations: {
+        c_demo_2: { multiplier: 0.7, allocated_points: 7, is_submitted: true },
+        c_demo_3: { multiplier: 1.0, allocated_points: 10, is_submitted: true }
+      },
+      comparison: {
+        c_anchor_demo: { my_multiplier: 1, partner_multiplier: 1, avg_multiplier: 1, suggested_points: 10, divergence_ratio: 1, has_divergence: false },
+        c_demo_2: { my_multiplier: 0.6, partner_multiplier: 0.7, avg_multiplier: 0.65, suggested_points: 7, divergence_ratio: 1.17, has_divergence: false },
+        c_demo_3: { my_multiplier: 2.4, partner_multiplier: 1.0, avg_multiplier: 1.7, suggested_points: 17, divergence_ratio: 2.4, has_divergence: true }
+      }
+    };
+  }
+
+  function init() {
+    document.querySelectorAll('[data-pricing-mode]').forEach(btn => {
+      btn.addEventListener('click', () => switchPricingMode(btn.dataset.pricingMode));
+    });
+
+    document.getElementById('btn-add-chore')?.addEventListener('click', () => openChoreModal(null));
+    document.getElementById('btn-close-chore-modal')?.addEventListener('click', closeChoreModal);
+    document.getElementById('btn-cancel-chore')?.addEventListener('click', closeChoreModal);
+    document.getElementById('chore-form')?.addEventListener('submit', onSubmitChoreForm);
+
+    document.getElementById('cf-title')?.addEventListener('input', checkLocalDuplicate);
+    document.getElementById('cf-time-slot')?.addEventListener('input', checkLocalDuplicate);
+    document.getElementById('cf-task-mode')?.addEventListener('change', syncChoreFormVisibility);
+    document.getElementById('cf-reset-type')?.addEventListener('change', syncChoreFormVisibility);
+
+    document.getElementById('btn-edit-anchor')?.addEventListener('click', openAnchorModal);
+    document.getElementById('btn-close-anchor-modal')?.addEventListener('click', closeAnchorModal);
+    document.getElementById('btn-cancel-anchor')?.addEventListener('click', closeAnchorModal);
+    document.getElementById('anchor-form')?.addEventListener('submit', onSubmitAnchorForm);
+
+    document.getElementById('btn-ai-estimate')?.addEventListener('click', runAiEstimate);
+
+    ['chore-modal-backdrop', 'anchor-modal-backdrop'].forEach(id => {
+      document.getElementById(id)?.addEventListener('click', (e) => {
+        if (e.target.id === id) e.target.classList.add('hidden');
+      });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeChoreModal();
+        closeAnchorModal();
+      }
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+
+  return { loadState, renderFromBootstrap };
+})();
+
+window.PricingModule = PricingModule;

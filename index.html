@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>家事點數帳本</title>
+
+  <!-- 字體：Plus Jakarta Sans + Noto Sans TC -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+
+  <!-- Font Awesome 6 -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+
+  <!-- LINE LIFF SDK v2 -->
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <!-- 頂部非阻斷式 Toast 容器 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <div class="app-shell">
+    <!-- 頂部導覽列 -->
+    <header class="app-header">
+      <div class="header-left">
+        <span class="brand-kicker">HOME LEDGER</span>
+        <h1 class="brand-title">
+          家事點數
+          <span id="phase-badge" class="phase-pill">建置中</span>
+        </h1>
+      </div>
+
+      <div class="header-right">
+        <button id="btn-refresh" class="icon-btn" type="button" title="重新同步資料 (F5)">
+          <i class="fa-solid fa-rotate"></i>
+        </button>
+        <div id="user-chip" class="user-chip" title="目前登入成員">
+          <span id="user-dot" class="member-dot"></span>
+          <span id="user-name" class="user-name">載入中</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 非群組環境 / 群組綁定提示橫幅 -->
+    <section id="env-banner" class="env-banner hidden" role="status">
+      <div class="env-banner-body">
+        <i id="env-banner-icon" class="fa-solid fa-circle-info"></i>
+        <div class="env-banner-text">
+          <p id="env-banner-title" class="env-banner-title"></p>
+          <p id="env-banner-desc" class="env-banner-desc"></p>
+        </div>
+      </div>
+      <div id="env-banner-actions" class="env-banner-actions"></div>
+    </section>
+
+    <!-- 主內容區（4 頁籤視圖） -->
+    <main class="app-main">
+      <!-- Loading Skeleton（初次冷啟動顯示） -->
+      <div id="loading-skeleton" class="skeleton-wrap">
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card tall"></div>
+      </div>
+
+      <!-- ==================== TAB 1：今日打卡 ==================== -->
+      <section id="view-checkin" class="tab-view hidden" data-tab="checkin">
+        <!-- 日期切換膠囊 -->
+        <div class="date-switch-bar">
+          <div class="segmented-control">
+            <button class="seg-btn active" data-day="today" type="button">
+              今天 <span id="label-today-md" class="seg-sub">--/--</span>
+            </button>
+            <button class="seg-btn" data-day="yesterday" type="button">
+              昨天補簽 <span id="label-yesterday-md" class="seg-sub">--/--</span>
+            </button>
+          </div>
+          <span id="reset-hour-hint" class="micro-note">每日 04:00 重置</span>
+        </div>
+
+        <!-- 對方待我按「辛苦了」的戰報卡（站內直接確認，不怕漏看群組） -->
+        <div id="partner-pending-wrap" class="hidden"></div>
+
+        <!-- 昨日待確認排班提醒卡 -->
+        <div id="yesterday-alert-card" class="card card-alert hidden">
+          <div class="card-head">
+            <h2 class="card-title"><i class="fa-regular fa-clock"></i> 昨日待確認排班</h2>
+            <span id="yesterday-alert-count" class="tag tag-warn">0 項</span>
+          </div>
+          <p id="yesterday-alert-desc" class="card-desc"></p>
+          <div class="alert-actions">
+            <button id="btn-jump-yesterday" class="btn btn-sm btn-outline-warn" type="button">
+              切換至昨天補簽
+            </button>
+          </div>
+        </div>
+
+        <!-- 可勾選家事清單卡片 -->
+        <div class="card">
+          <div class="card-head">
+            <h2 id="checkin-list-title" class="card-title">今日可執行項目</h2>
+            <span id="checkin-count-tag" class="tag">0 項</span>
+          </div>
+
+          <div id="checkin-list" class="item-list"></div>
+
+          <!-- 執行變數備註（有勾選項目時展開） -->
+          <div id="checkin-note-wrap" class="checkin-note-wrap hidden">
+            <label for="checkin-batch-note" class="micro-note">今日執行備註（選填，例：今天油垢特別多）</label>
+            <input id="checkin-batch-note" type="text" maxlength="100" placeholder="會一併顯示在戰報卡片給對方看" />
+          </div>
+        </div>
+
+        <!-- 本週期已完成清單（防重複打卡參考） -->
+        <div id="completed-section" class="card hidden">
+          <div class="card-head">
+            <h2 class="card-title"><i class="fa-regular fa-circle-check"></i> 本週期已完成</h2>
+            <span id="completed-count-tag" class="tag tag-sage">0 項</span>
+          </div>
+          <div id="completed-list" class="item-list"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2：月曆排班 ==================== -->
+      <section id="view-calendar" class="tab-view hidden" data-tab="calendar">
+        <div class="card">
+          <div class="card-head">
+            <h2 id="calendar-month-title" class="card-title">---- 年 -- 月</h2>
+            <div class="calendar-legend">
+              <span><i class="legend-dot solid"></i> 排班必做</span>
+              <span><i class="legend-dot hollow"></i> 彈性認領</span>
+            </div>
+          </div>
+
+          <div class="calendar-weekdays">
+            <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+          </div>
+          <div id="calendar-grid" class="calendar-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 id="selected-date-title" class="card-title">當日行程明細</h2>
+            <span class="tag">待擴充</span>
+          </div>
+          <p class="card-desc">
+            點擊上方日期可預覽當日資訊；排班規則展開、提前換班與彈性提前認領將於後續階段接入。
+          </p>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3：家事定價 ==================== -->
+      <section id="view-pricing" class="tab-view hidden" data-tab="pricing">
+        <!-- 子頁籤切換：項目管理 vs 盲配定價 -->
+        <div class="pricing-toolbar">
+          <div class="segmented-control">
+            <button class="seg-btn active" data-pricing-mode="manage" type="button">項目管理</button>
+            <button class="seg-btn" data-pricing-mode="allocate" type="button">
+              盲配定價 <span id="pricing-badge-dot" class="inline-dot hidden"></span>
+            </button>
+          </div>
+          <span id="pricing-version-tag" class="tag">v1</span>
+        </div>
+
+        <!-- 單一錨點基準卡 -->
+        <div class="card card-anchor">
+          <div class="card-head">
+            <h2 class="card-title"><i class="fa-solid fa-anchor"></i> 單一錨點基準 (1.0x)</h2>
+            <span id="anchor-points-badge" class="tag tag-sage">10 點數</span>
+          </div>
+          <p id="anchor-summary" class="card-desc">載入中...</p>
+          <div class="anchor-actions">
+            <button id="btn-edit-anchor" class="btn btn-sm" type="button">
+              <i class="fa-solid fa-sliders"></i> 調整基準點數
+            </button>
+            <button id="btn-ai-estimate" class="btn btn-sm btn-primary" type="button">
+              <i class="fa-solid fa-wand-magic-sparkles"></i> AI 估算相對倍數
+            </button>
+          </div>
+        </div>
+
+        <!-- 子視圖 A：家事項目管理 -->
+        <div id="pricing-panel-manage" class="pricing-panel">
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title">共享家事清單</h2>
+              <button id="btn-add-chore" class="btn btn-sm btn-primary" type="button">
+                <i class="fa-solid fa-plus"></i> 新增家事
+              </button>
+            </div>
+            <div id="pricing-manage-list" class="item-list"></div>
+          </div>
+        </div>
+
+        <!-- 子視圖 B：雙方盲配定價 -->
+        <div id="pricing-panel-allocate" class="pricing-panel hidden">
+          <div id="blind-status-card" class="card"></div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title">相對倍數與預估月產出</h2>
+              <span class="micro-note">以錨點 1.0x 為準</span>
+            </div>
+            <div id="pricing-allocate-list" class="item-list"></div>
+            <div id="allocate-footer-actions" class="allocate-footer"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4：月結統計 ==================== -->
+      <section id="view-stats" class="tab-view hidden" data-tab="stats">
+        <div class="card">
+          <div class="card-head">
+            <h2 id="stats-month-title" class="card-title">本月點數統計</h2>
+            <span class="tag">單位：點數</span>
+          </div>
+          <div id="members-overview" class="members-overview"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">系統與群組狀態</h2>
+            <span id="group-bind-badge" class="tag">未綁定</span>
+          </div>
+          <dl class="meta-kv-list">
+            <div class="meta-kv-row">
+              <dt>LINE 執行環境</dt>
+              <dd id="meta-env-type">偵測中</dd>
+            </div>
+            <div class="meta-kv-row">
+              <dt>已綁定成員數</dt>
+              <dd id="meta-member-count">-- / 2</dd>
+            </div>
+            <div class="meta-kv-row">
+              <dt>家庭群組 ID</dt>
+              <dd id="meta-group-id" class="mono-ellipsis">尚未綁定</dd>
+            </div>
+            <div class="meta-kv-row">
+              <dt>最後同步時間</dt>
+              <dd id="meta-last-sync">--</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+    </main>
+
+    <!-- 睡前批次打卡懸浮操作列（有勾選時自動顯示） -->
+    <div id="batch-submit-bar" class="batch-submit-bar hidden">
+      <div class="batch-bar-info">
+        <span id="batch-selected-summary" class="batch-count">已選 0 項</span>
+        <strong id="batch-points-summary" class="batch-pts">+0 點數</strong>
+      </div>
+      <button id="btn-submit-batch" class="btn btn-primary" type="button">
+        <i class="fa-regular fa-paper-plane"></i> 提交戰報
+      </button>
+    </div>
+
+    <!-- 底部 4 頁籤導覽列 -->
+    <nav class="bottom-nav" aria-label="主要導覽">
+      <button class="nav-item active" data-target="checkin" type="button">
+        <i class="fa-regular fa-square-check"></i>
+        <span>今日打卡</span>
+      </button>
+      <button class="nav-item" data-target="calendar" type="button">
+        <i class="fa-regular fa-calendar"></i>
+        <span>月曆排班</span>
+      </button>
+      <button class="nav-item" data-target="pricing" type="button">
+        <i class="fa-solid fa-sliders"></i>
+        <span>家事定價</span>
+      </button>
+      <button class="nav-item" data-target="stats" type="button">
+        <i class="fa-solid fa-chart-simple"></i>
+        <span>月結統計</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ==================== Modal 1：新增／編輯家事 ==================== -->
+  <div id="chore-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3 id="chore-modal-title" class="card-title">新增家事項目</h3>
+        <button id="btn-close-chore-modal" class="icon-btn" type="button" aria-label="關閉">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form id="chore-form" class="modal-form">
+        <input type="hidden" id="cf-chore-id" />
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="cf-title">家事名稱 <span class="req">*</span></label>
+            <input id="cf-title" type="text" placeholder="例：洗碗、餵狗" required maxlength="30" />
+          </div>
+          <div class="form-group">
+            <label for="cf-time-slot">執行時段／區分</label>
+            <input id="cf-time-slot" type="text" placeholder="例：午餐、晚餐" maxlength="20" />
+          </div>
+        </div>
+        <p id="cf-dup-warning" class="form-warn hidden">
+          <i class="fa-solid fa-triangle-exclamation"></i> 已有相同的「名稱＋時段」，請修改區分。
+        </p>
+
+        <div class="form-group">
+          <label for="cf-desc">工作內容與標準（供 AI 估價參考）</label>
+          <textarea id="cf-desc" rows="2" placeholder="例：含洗鍋子、擦流理台與清廚餘濾網，約 15 分鐘"></textarea>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="cf-task-mode">執行軌道</label>
+            <select id="cf-task-mode">
+              <option value="assigned">排班必做（固定／輪值）</option>
+              <option value="open_pool">彈性公共（可認領／懸賞）</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="cf-reset-type">重置週期</label>
+            <select id="cf-reset-type">
+              <option value="daily">每日重置</option>
+              <option value="weekly">每週重置</option>
+              <option value="monthly">每月重置</option>
+              <option value="cooldown">完成後間隔天數</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="cf-max-cycle">每週期上限次數</label>
+            <input id="cf-max-cycle" type="number" min="1" max="14" value="1" />
+          </div>
+          <div id="cf-cooldown-group" class="form-group hidden">
+            <label for="cf-cooldown-days">間隔解鎖天數</label>
+            <input id="cf-cooldown-days" type="number" min="1" max="60" value="7" />
+          </div>
+          <div id="cf-penalty-group" class="form-group">
+            <label for="cf-penalty-ratio">未做扣分比例</label>
+            <select id="cf-penalty-ratio">
+              <option value="1">扣 100% 點數</option>
+              <option value="0.5">扣 50% 點數</option>
+              <option value="0">僅記錄不扣分</option>
+            </select>
+          </div>
+          <div id="cf-bounty-group" class="form-group hidden">
+            <label for="cf-bounty-pct">逾期每日懸賞加成</label>
+            <select id="cf-bounty-pct">
+              <option value="10">每日 +10%（上限 +50%）</option>
+              <option value="20">每日 +20%（上限 +50%）</option>
+              <option value="0">不啟用懸賞加成</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="checkbox-line">
+          <input id="cf-is-anchor" type="checkbox" />
+          <span>將此家事設為「單一錨點基準 (1.0x)」</span>
+        </label>
+
+        <div class="modal-actions">
+          <button id="btn-cancel-chore" class="btn" type="button">取消</button>
+          <button id="btn-submit-chore" class="btn btn-primary" type="submit">儲存家事</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 2：設定單一錨點基準 ==================== -->
+  <div id="anchor-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3 class="card-title">設定單一錨點基準</h3>
+        <button id="btn-close-anchor-modal" class="icon-btn" type="button" aria-label="關閉">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form id="anchor-form" class="modal-form">
+        <div class="form-group">
+          <label for="af-chore-select">選擇作為 1.0x 基準的家事</label>
+          <select id="af-chore-select" required></select>
+        </div>
+        <div class="form-group">
+          <label for="af-anchor-points">基準點數（預設 10 點數）</label>
+          <input id="af-anchor-points" type="number" min="5" max="100" step="1" value="10" required />
+        </div>
+        <div class="modal-actions">
+          <button id="btn-cancel-anchor" class="btn" type="button">取消</button>
+          <button id="btn-submit-anchor" class="btn btn-primary" type="submit">鎖定基準</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== Modal 3：戰報「辛苦了／加碼點數」確認 ==================== -->
+  <div id="appreciate-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3 id="appreciate-modal-title" class="card-title">
+          <i class="fa-regular fa-thumbs-up" style="color:var(--accent-sage);"></i> 戰報確認與感謝
+        </h3>
+        <button id="btn-close-appreciate-modal" class="icon-btn" type="button" aria-label="關閉">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="appreciate-modal-body" class="appreciate-body"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script src="pricing.js"></script>
+  <script src="checkin.js"></script>
+</body>
+
+</html>
