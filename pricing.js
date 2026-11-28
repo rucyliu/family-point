@@ -122,10 +122,97 @@ const PricingModule = (() => {
     document.getElementById('pricing-panel-manage').classList.toggle('hidden', state.mode !== 'manage');
     document.getElementById('pricing-panel-allocate').classList.toggle('hidden', state.mode !== 'allocate');
 
+    renderStepperCard(s);
     renderAnchorCard();
     renderManageList(s.chores || []);
     renderBlindStatusCard(s);
     renderAllocateList(s);
+  }
+
+  function renderStepperCard(s) {
+    const card = document.getElementById('pricing-stepper-card');
+    if (!card) return;
+
+    const chores = s.chores || [];
+    const step1Done = chores.length >= 2 && Boolean(s.anchor_chore_id);
+    const step2Done = Boolean(s.my_submitted);
+    const step3Done = Boolean(s.both_submitted || (s.allow_single_finalize && s.my_submitted));
+    const step4Done = s.current_phase === 'active';
+
+    const steps = [
+      { label: '建立與錨點', done: step1Done },
+      { label: '個人盲配', done: step2Done },
+      { label: '雙方揭曉', done: step3Done },
+      { label: '鎖定啟用', done: step4Done }
+    ];
+
+    let activeIndex = steps.findIndex(st => !st.done);
+    if (activeIndex === -1) activeIndex = 4; // 全部完成
+
+    let guideHtml = '';
+    let actionBtnHtml = '';
+
+    if (activeIndex === 0) {
+      if (chores.length === 0) {
+        guideHtml = '<strong>步驟 1：</strong>請先點擊下方「新增家事」，建立至少 2 項日常家事。';
+        actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="add">新增家事</button>';
+      } else if (!s.anchor_chore_id) {
+        guideHtml = '<strong>步驟 1：</strong>請先選定 1 件最有共識的家事作為「單一錨點 (1.0x)」。';
+        actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="anchor">設定錨點</button>';
+      } else {
+        guideHtml = '<strong>步驟 1：</strong>目前僅有 1 項錨點家事，請再新增至少 1 項家事以進行倍數對照。';
+        actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="add">新增家事</button>';
+      }
+    } else if (activeIndex === 1) {
+      guideHtml = '<strong>步驟 2：</strong>可先點「AI 估算相對倍數」打底，再到「盲配定價」調整滑桿並送出。';
+      if (state.mode !== 'allocate') {
+        actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="goto-allocate">去盲配</button>';
+      }
+    } else if (activeIndex === 2) {
+      guideHtml = s.partner_joined
+        ? `<strong>步驟 3（等待中）：</strong>您已提交！正等待 ${escapeHtml(s.partner_name)} 提交盲配後同步揭曉。`
+        : '<strong>步驟 3（等待中）：</strong>您已提交！請通知另一位家人從群組開啟連結加入並提交盲配。';
+    } else if (activeIndex === 3) {
+      if (s.allow_single_finalize && !s.both_submitted) {
+        guideHtml = '<strong>步驟 4（測試模式）：</strong>已略過等待對方，可於「盲配定價」頁底直接鎖定啟用！';
+      } else if (s.divergence_count > 0) {
+        guideHtml = `<strong>步驟 4：</strong>已揭曉！有 ${s.divergence_count} 項差距達 2 倍以上，聊聊微調後即可鎖定啟用。`;
+      } else {
+        guideHtml = '<strong>步驟 4：</strong>雙方已達成共識！請於「盲配定價」頁底點擊「鎖定並啟用」開始打卡。';
+      }
+      if (state.mode !== 'allocate') {
+        actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="goto-allocate">前往啟用</button>';
+      }
+    } else {
+      guideHtml = s.is_locked_by_cooldown
+        ? `<strong>已完成啟用：</strong>目前可於「今日打卡」累積點數（下次開放微調日：${escapeHtml(s.next_editable_date)}）。`
+        : '<strong>已啟用運作中：</strong>可隨時於「今日打卡」累積點數，或至「盲配定價」微調點數。';
+      actionBtnHtml = '<button class="btn btn-sm" type="button" data-stepper-act="goto-checkin">去打卡</button>';
+    }
+
+    card.innerHTML = `
+      <div class="stepper-track">
+        ${steps.map((st, idx) => {
+          const cls = st.done ? 'is-done' : (idx === activeIndex ? 'is-current' : '');
+          const icon = st.done ? '<i class="fa-solid fa-check"></i>' : String(idx + 1);
+          return `
+            <div class="stepper-node ${cls}">
+              <span class="stepper-dot">${icon}</span>
+              <span class="stepper-label">${st.label}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="stepper-guide-box">
+        <div class="stepper-guide-text">${guideHtml}</div>
+        ${actionBtnHtml}
+      </div>
+    `;
+
+    card.querySelector('[data-stepper-act="add"]')?.addEventListener('click', () => openChoreModal(null));
+    card.querySelector('[data-stepper-act="anchor"]')?.addEventListener('click', openAnchorModal);
+    card.querySelector('[data-stepper-act="goto-allocate"]')?.addEventListener('click', () => switchPricingMode('allocate'));
+    card.querySelector('[data-stepper-act="goto-checkin"]')?.addEventListener('click', () => switchTab('checkin'));
   }
 
   function renderAnchorCard() {
@@ -394,23 +481,28 @@ const PricingModule = (() => {
       });
     });
 
+    const canFinalize = Boolean(s.can_finalize || s.both_submitted);
+    const isSoloTestFinalize = Boolean(s.allow_single_finalize && !s.both_submitted);
+
     if (s.is_locked_by_cooldown) {
       footerEl.innerHTML = `<span class="micro-note">定價鎖定至 ${escapeHtml(s.next_editable_date)}，歷史打卡點數不受未來修改影響。</span>`;
-    } else if (s.current_phase === 'active' && s.both_submitted && !s.next_editable_date) {
+    } else if (s.current_phase === 'active' && canFinalize && !s.next_editable_date) {
       footerEl.innerHTML = `
         <button id="btn-start-new-round" class="btn" type="button">開啟新定價版本</button>
         <button id="btn-submit-alloc" class="btn" type="button">重新提交我的調整</button>
-        <button id="btn-finalize-pricing" class="btn btn-primary" type="button">套用平均點數並鎖定 30 天</button>
+        <button id="btn-finalize-pricing" class="btn btn-primary" type="button">
+          ${isSoloTestFinalize ? '測試模式：套用並啟用' : '套用平均點數並鎖定 30 天'}
+        </button>
       `;
     } else {
       footerEl.innerHTML = `
         <button id="btn-save-draft-alloc" class="btn" type="button">暫存草稿</button>
-        <button id="btn-submit-alloc" class="btn ${s.both_submitted ? '' : 'btn-primary'}" type="button">
+        <button id="btn-submit-alloc" class="btn ${canFinalize ? '' : 'btn-primary'}" type="button">
           ${s.my_submitted ? '更新並重新提交' : '提交我的盲配'}
         </button>
-        ${s.both_submitted ? `
+        ${canFinalize ? `
           <button id="btn-finalize-pricing" class="btn btn-primary" type="button">
-            <i class="fa-solid fa-lock"></i> 鎖定平均點數並啟用
+            <i class="fa-solid fa-lock"></i> ${isSoloTestFinalize ? '測試模式：單人鎖定並啟用' : '鎖定平均點數並啟用'}
           </button>
         ` : ''}
       `;
@@ -479,6 +571,20 @@ const PricingModule = (() => {
     }
   }
 
+  function openAiConfirmModal() {
+    const chores = state.serverState?.chores || AppState.chores || [];
+    const anchorId = state.serverState?.anchor_chore_id || AppState.config.anchor_chore_id;
+    if (!anchorId || chores.length < 2) {
+      Toast.show('請先建立至少 2 項家事並指定其中 1 項為單一錨點，再執行 AI 估算', 'warn', 3500);
+      return;
+    }
+    document.getElementById('ai-confirm-modal-backdrop')?.classList.remove('hidden');
+  }
+
+  function closeAiConfirmModal() {
+    document.getElementById('ai-confirm-modal-backdrop')?.classList.add('hidden');
+  }
+
   async function runAiEstimate() {
     const btn = document.getElementById('btn-ai-estimate');
     btn.disabled = true;
@@ -493,7 +599,7 @@ const PricingModule = (() => {
         }
       });
       applyServerState(data);
-      Toast.show('AI 外包相對倍數估算完成！已切換至盲配頁檢視', 'success');
+      Toast.show(`AI 估算完成（${data.ai_model_used || 'Gemini'}）！已切換至盲配頁檢視`, 'success');
       switchPricingMode('allocate');
     } catch (err) {
       Toast.show(err.message, 'error', 4200);
@@ -699,9 +805,16 @@ const PricingModule = (() => {
     document.getElementById('btn-cancel-anchor')?.addEventListener('click', closeAnchorModal);
     document.getElementById('anchor-form')?.addEventListener('submit', onSubmitAnchorForm);
 
-    document.getElementById('btn-ai-estimate')?.addEventListener('click', runAiEstimate);
+    // 取代原本直接綁 runAiEstimate 的那一行
+    document.getElementById('btn-ai-estimate')?.addEventListener('click', openAiConfirmModal);
+    document.getElementById('btn-close-ai-modal')?.addEventListener('click', closeAiConfirmModal);
+    document.getElementById('btn-cancel-ai-run')?.addEventListener('click', closeAiConfirmModal);
+    document.getElementById('btn-confirm-ai-run')?.addEventListener('click', () => {
+      closeAiConfirmModal();
+      runAiEstimate();
+    });
 
-    ['chore-modal-backdrop', 'anchor-modal-backdrop'].forEach(id => {
+    ['chore-modal-backdrop', 'anchor-modal-backdrop', 'ai-confirm-modal-backdrop'].forEach(id => {
       document.getElementById(id)?.addEventListener('click', (e) => {
         if (e.target.id === id) e.target.classList.add('hidden');
       });
@@ -710,6 +823,7 @@ const PricingModule = (() => {
       if (e.key === 'Escape') {
         closeChoreModal();
         closeAnchorModal();
+        closeAiConfirmModal();
       }
     });
   }
