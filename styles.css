@@ -1393,3 +1393,163 @@ body {
 .check-row.is-selected .check-desc {
   border-left-color: rgba(124, 138, 118, 0.45);
 }
+
+/* ============================================================
+ * 優化更新：底部 4 頁籤高對比選中態 ＋ 定價進度條 ＋ AI 說明清單
+ * ============================================================ */
+
+/* ---------- 底部導覽列：拉開已選擇／未選擇對比 ---------- */
+.nav-item {
+  position: relative;
+  color: #B4AFA5; /* 未選擇：更淡的淺石頭灰 */
+  gap: 3px;
+}
+
+.nav-item i {
+  font-size: 16px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+
+.nav-item.active {
+  color: #3D4B38; /* 已選擇：高對比深鼠尾草綠 */
+  font-weight: 700;
+}
+
+.nav-item.active i {
+  background-color: #E3EAE0; /* 柔霧鼠尾草膠囊底塊 */
+  color: #3D4B38;
+}
+
+.nav-item.active::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 28px;
+  height: 2.5px;
+  border-radius: 0 0 3px 3px;
+  background-color: #4F5F49;
+}
+
+/* ---------- 家事定價 4 階段進度條卡片 ---------- */
+.card-stepper {
+  padding: 14px 16px;
+  background: var(--bg-surface);
+}
+
+.stepper-track {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  position: relative;
+  margin-bottom: 12px;
+}
+
+.stepper-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  position: relative;
+  gap: 5px;
+}
+
+.stepper-node:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 11px;
+  left: calc(50% + 13px);
+  width: calc(100% - 26px);
+  height: 1.5px;
+  background: var(--border-line);
+}
+
+.stepper-node.is-done:not(:last-child)::after {
+  background: var(--accent-sage);
+}
+
+.stepper-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+}
+
+.stepper-node.is-done .stepper-dot {
+  background: var(--accent-sage);
+  border-color: var(--accent-sage);
+  color: #FFFFFF;
+}
+
+.stepper-node.is-current .stepper-dot {
+  border-color: #4F5F49;
+  background: var(--accent-sage-soft);
+  color: #3D4B38;
+  box-shadow: 0 0 0 3px rgba(124, 138, 118, 0.18);
+}
+
+.stepper-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+.stepper-node.is-done .stepper-label {
+  color: var(--text-secondary);
+}
+
+.stepper-node.is-current .stepper-label {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.stepper-guide-box {
+  background: var(--bg-page);
+  border: 1px solid var(--border-line);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stepper-guide-text {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.stepper-guide-text strong {
+  color: #3D4B38;
+}
+
+/* ---------- AI 估價說明清單 ---------- */
+.ai-explain-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+  border: 1px solid var(--border-line);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.ai-explain-list strong {
+  color: var(--text-primary);
+}
