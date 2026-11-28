@@ -207,7 +207,7 @@ async function syncBootstrap(showSuccessToast = false) {
 }
 
 /* ============================================================
- * 非群組環境判斷與首次家庭群組綁定
+ * 環境偵測橫幅（移除指定群組綁定，只要在 LINE 聊天室內即靜默放行）
  * ============================================================ */
 function renderEnvironmentBanner() {
   const banner = document.getElementById('env-banner');
@@ -219,10 +219,6 @@ function renderEnvironmentBanner() {
   banner.className = 'env-banner';
   actionsEl.innerHTML = '';
 
-  const boundGroupId = String(AppState.config.family_group_id || '').trim();
-  const { inClient, contextType, groupId } = AppState.liffEnv;
-  const isInGroupChat = inClient && ['group', 'room'].includes(contextType);
-
   if (AppState.isMockMode) {
     banner.classList.add('tone-sage');
     iconEl.className = 'fa-solid fa-flask';
@@ -231,51 +227,20 @@ function renderEnvironmentBanner() {
     return;
   }
 
-  // 已在 LINE 群組內，但因未掛載 Bot 導致 LINE 隱藏 groupId → 直接隱藏橫幅（不影響一鍵發送戰報）
-  if (isInGroupChat && !groupId) {
+  const { inClient, contextType } = AppState.liffEnv;
+  const canDirectSend = inClient && ['group', 'room', 'utou'].includes(contextType);
+
+  // 在任何 LINE 聊天室內開啟（群組／多人／一對一）→ 直接隱藏橫幅
+  if (canDirectSend) {
     banner.classList.add('hidden');
     return;
   }
 
-  if (!boundGroupId && isInGroupChat && groupId) {
-    banner.classList.add('tone-sage');
-    iconEl.className = 'fa-solid fa-link';
-    titleEl.textContent = '尚未綁定雙人家庭群組';
-    descEl.textContent = '綁定目前群組後，打卡戰報卡片將一鍵直接發送至此聊天室。';
-
-    const bindBtn = document.createElement('button');
-    bindBtn.type = 'button';
-    bindBtn.className = 'btn btn-primary';
-    bindBtn.innerHTML = '<i class="fa-solid fa-check"></i> 綁定此群組';
-    bindBtn.addEventListener('click', () => handleBindGroup(groupId, false, bindBtn));
-    actionsEl.appendChild(bindBtn);
-    return;
-  }
-
-  if (boundGroupId && isInGroupChat && groupId === boundGroupId) {
-    banner.classList.add('hidden');
-    return;
-  }
-
-  if (boundGroupId && isInGroupChat && groupId !== boundGroupId) {
-    banner.classList.add('tone-warn');
-    iconEl.className = 'fa-solid fa-triangle-exclamation';
-    titleEl.textContent = '目前不在已綁定的家庭群組中';
-    descEl.textContent = '為避免誤發戰報，已停用一鍵直發。請切回家庭群組公告開啟，或重新綁定此群組。';
-
-    const rebindBtn = document.createElement('button');
-    rebindBtn.type = 'button';
-    rebindBtn.className = 'btn btn-outline-warn';
-    rebindBtn.textContent = '改綁此群組';
-    rebindBtn.addEventListener('click', () => handleBindGroup(groupId, true, rebindBtn));
-    actionsEl.appendChild(rebindBtn);
-    return;
-  }
-
+  // 僅在外部瀏覽器開啟時顯示柔和降級提示
   banner.classList.add('tone-warn');
   iconEl.className = 'fa-solid fa-arrow-up-right-from-square';
-  titleEl.textContent = '非家庭群組內開啟（已切換降級模式）';
-  descEl.textContent = '打卡仍可正常記錄點數；若要一鍵自動發送群組戰報，請從雙人 LINE 群組置頂連結開啟。';
+  titleEl.textContent = '目前在 LINE 聊天室外開啟';
+  descEl.textContent = '打卡點數仍可正常保存；送出戰報時將改跳出選擇視窗，讓您手動分享至群組。';
 }
 
 /* ============================================================
@@ -394,10 +359,12 @@ function renderStatsView() {
     <p class="card-desc">詳細月份點數彙總、明細表與排行榜將於後續統計階段接入。</p>
   `;
 
-  const boundId = String(AppState.config.family_group_id || '').trim();
-  const bindBadge = document.getElementById('group-bind-badge');
-  bindBadge.textContent = boundId ? '已綁定' : '未綁定';
-  bindBadge.className = boundId ? 'tag tag-sage' : 'tag tag-warn';
+  const { inClient, contextType } = AppState.liffEnv;
+  const canDirectSend = inClient && ['group', 'room', 'utou'].includes(contextType);
+
+  const modeBadge = document.getElementById('send-mode-badge');
+  modeBadge.textContent = AppState.isMockMode ? '預覽模式' : (canDirectSend ? '直發就緒' : '分享降級');
+  modeBadge.className = canDirectSend ? 'tag tag-sage' : 'tag';
 
   const envLabels = {
     group: 'LINE 群組內',
@@ -406,10 +373,11 @@ function renderStatsView() {
     external: '外部瀏覽器'
   };
   document.getElementById('meta-env-type').textContent =
-    AppState.isMockMode ? '本地預覽模式' : (envLabels[AppState.liffEnv.contextType] || '外部瀏覽器');
+    AppState.isMockMode ? '本地預覽模式' : (envLabels[contextType] || '外部瀏覽器');
   document.getElementById('meta-member-count').textContent =
     `${users.length} / ${AppState.config.max_users || 2}`;
-  document.getElementById('meta-group-id').textContent = boundId || '尚未綁定';
+  document.getElementById('meta-send-mode').textContent =
+    canDirectSend ? '直接發送至當前聊天室' : '手動選擇分享對象';
   document.getElementById('meta-last-sync').textContent = AppState.lastSyncedAt || '快取載入中';
 }
 
