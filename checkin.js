@@ -129,84 +129,104 @@ const CheckinModule = (() => {
 
   function renderCheckinLists() {
     const items = getCurrentDayItems();
-    const available = items.filter(i => i.is_available);
-    const completed = items.filter(i => !i.is_available);
+    const myId = String(AppState.currentUser?.line_user_id || '');
 
-    const myId = AppState.currentUser?.line_user_id;
-    available.sort((a, b) => {
-      const score = (x) =>
-        (x.bounty_points > 0 ? 30 : 0) +
-        (x.claim_info?.claimed_by === myId ? 20 : 0) +
-        (x.task_mode === 'assigned' ? 10 : 0);
-      return score(b) - score(a);
+    // 1. 排班必做：僅顯示「負責人為自己」且本週期可執行的項目
+    const myAssignedAvailable = items.filter(i => {
+      if (i.task_mode !== 'assigned' || !i.is_available) return false;
+      if (i.is_assigned_to_me !== undefined) return Boolean(i.is_assigned_to_me);
+      return !i.assignee_id || String(i.assignee_id) === myId;
     });
 
-    document.getElementById('checkin-list-title').textContent =
-      state.activeDay === 'yesterday' ? '昨日可補簽項目' : '今日可執行項目';
-    document.getElementById('checkin-count-tag').textContent = `${available.length} 項`;
+    // 2. 彈性公共：顯示全部可執行項目（懸賞與我認領的優先排前面）
+    const openAvailable = items
+      .filter(i => i.task_mode === 'open_pool' && i.is_available)
+      .sort((a, b) => {
+        const score = (x) => (x.bounty_points > 0 ? 20 : 0) + (x.claim_info?.claimed_by === myId ? 10 : 0);
+        return score(b) - score(a);
+      });
 
-    const listEl = document.getElementById('checkin-list');
-    if (items.length === 0) {
-      listEl.innerHTML = `
-        <div class="empty-state">
-          <i class="fa-regular fa-clipboard"></i>
-          <p>尚無已啟用的家事項目。<br>請先至「家事定價」完成鎖定與啟用。</p>
+    // 3. 本週期已完成清單
+    const completed = items.filter(i => !i.is_available);
+
+    const dayPrefix = state.activeDay === 'yesterday' ? '昨日' : '我的';
+    document.getElementById('checkin-assigned-title').innerHTML =
+      `<i class="fa-solid fa-calendar-check" style="color:var(--member-a);"></i> ${dayPrefix}排班必做`;
+    document.getElementById('checkin-open-title').innerHTML =
+      `<i class="fa-solid fa-hand-sparkles" style="color:var(--member-b);"></i> ${state.activeDay === 'yesterday' ? '昨日彈性公共項目' : '彈性公共項目'}`;
+
+    document.getElementById('checkin-assigned-count').textContent = `${myAssignedAvailable.length} 項`;
+    document.getElementById('checkin-open-count').textContent = `${openAvailable.length} 項`;
+
+    const buildRowHtml = (item) => {
+      const selected = state.selectedIds.has(item.chore_id);
+      const claimTag = item.claim_info
+        ? `<span class="tag tag-sage">${escapeHtml(getUserName(item.claim_info.claimed_by))} 已認領</span>`
+        : '';
+      const bountyTag = item.bounty_points > 0
+        ? `<span class="tag tag-bounty">逾期 ${item.overdue_days} 天 · 懸賞 +${item.bounty_pct}%</span>`
+        : '';
+      const cycleProgress = item.max_per_cycle > 1
+        ? `<span class="tag">已打 ${item.used_count}/${item.max_per_cycle}</span>`
+        : '';
+      const descText = String(item.description || '').trim();
+      const descHtml = descText ? `<p class="check-desc">${escapeHtml(descText)}</p>` : '';
+
+      return `
+        <div class="check-row ${selected ? 'is-selected' : ''}" data-toggle-cid="${item.chore_id}">
+          <span class="check-box"><i class="fa-solid fa-check"></i></span>
+          <div class="check-body">
+            <span class="chore-name">
+              ${escapeHtml(item.title)}
+              ${item.time_slot ? `<span class="tag" style="margin-left:4px;">${escapeHtml(item.time_slot)}</span>` : ''}
+            </span>
+            ${descHtml}
+            ${(cycleProgress || claimTag || bountyTag) ? `<div class="check-badges">${cycleProgress}${claimTag}${bountyTag}</div>` : ''}
+          </div>
+          <div class="check-pts-col">
+            <span class="chore-pts">+${item.total_points} 點數</span>
+            ${item.bounty_points > 0 ? `<span class="check-pts-bounty">含懸賞 +${item.bounty_points}</span>` : ''}
+          </div>
         </div>
       `;
-    } else if (available.length === 0) {
-      listEl.innerHTML = `
+    };
+
+    const assignedEl = document.getElementById('checkin-assigned-list');
+    if (items.length === 0) {
+      assignedEl.innerHTML = `
         <div class="empty-state">
-          <i class="fa-regular fa-face-smile"></i>
-          <p>${state.activeDay === 'yesterday' ? '昨天的家事都已經完成打卡了！' : '今天可執行的家事都已完成，辛苦了！'}</p>
+          <i class="fa-regular fa-clipboard"></i>
+          <p>尚無已啟用的家事項目，請先至「設定」完成鎖定與啟用。</p>
+        </div>
+      `;
+    } else if (myAssignedAvailable.length === 0) {
+      assignedEl.innerHTML = `
+        <div class="empty-state" style="padding:16px 8px;">
+          <p>${state.activeDay === 'yesterday' ? '昨天由你負責的必做項目皆已完成！' : '今天由你負責的必做項目皆已完成或無排班！'}</p>
         </div>
       `;
     } else {
-      listEl.innerHTML = available.map(item => {
-        const selected = state.selectedIds.has(item.chore_id);
-        const modeTag = item.task_mode === 'assigned' ? '排班必做' : '彈性公共';
-        const claimTag = item.claim_info
-          ? `<span class="tag tag-sage">${escapeHtml(getUserName(item.claim_info.claimed_by))} 已認領</span>`
-          : '';
-        const bountyTag = item.bounty_points > 0
-          ? `<span class="tag tag-bounty">逾期 ${item.overdue_days} 天 · 懸賞 +${item.bounty_pct}%</span>`
-          : '';
-        const cycleProgress = item.max_per_cycle > 1
-          ? `<span class="tag">已打 ${item.used_count}/${item.max_per_cycle}</span>`
-          : '';
-        const descText = String(item.description || '').trim();
-        const descHtml = descText
-          ? `<p class="check-desc">${escapeHtml(descText)}</p>`
-          : '';
-
-        return `
-          <div class="check-row ${selected ? 'is-selected' : ''}" data-toggle-cid="${item.chore_id}">
-            <span class="check-box"><i class="fa-solid fa-check"></i></span>
-            <div class="check-body">
-              <span class="chore-name">
-                ${escapeHtml(item.title)}
-                ${item.time_slot ? `<span class="tag" style="margin-left:4px;">${escapeHtml(item.time_slot)}</span>` : ''}
-              </span>
-              ${descHtml}
-              <div class="check-badges">
-                <span class="tag">${modeTag}</span>
-                ${cycleProgress}
-                ${claimTag}
-                ${bountyTag}
-              </div>
-            </div>
-            <div class="check-pts-col">
-              <span class="chore-pts">+${item.total_points} 點數</span>
-              ${item.bounty_points > 0 ? `<span class="check-pts-bounty">含懸賞 +${item.bounty_points}</span>` : ''}
-            </div>
-          </div>
-        `;
-      }).join('');
-
-      listEl.querySelectorAll('[data-toggle-cid]').forEach(row => {
-        row.addEventListener('click', () => toggleSelect(row.dataset.toggleCid));
-      });
+      assignedEl.innerHTML = myAssignedAvailable.map(buildRowHtml).join('');
     }
 
+    const openEl = document.getElementById('checkin-open-list');
+    if (openAvailable.length === 0) {
+      openEl.innerHTML = `
+        <div class="empty-state" style="padding:16px 8px;">
+          <p>目前沒有待執行的彈性公共項目。</p>
+        </div>
+      `;
+    } else {
+      openEl.innerHTML = openAvailable.map(buildRowHtml).join('');
+    }
+
+    [assignedEl, openEl].forEach(container => {
+      container.querySelectorAll('[data-toggle-cid]').forEach(row => {
+        row.addEventListener('click', () => toggleSelect(row.dataset.toggleCid));
+      });
+    });
+
+    // 本週期已完成清單
     const completedSec = document.getElementById('completed-section');
     const completedList = document.getElementById('completed-list');
     completedSec.classList.toggle('hidden', completed.length === 0);
@@ -758,9 +778,9 @@ const CheckinModule = (() => {
         }
       ],
       today_items: [
-        { chore_id: 'c_anchor_demo', title: '洗碗', time_slot: '晚餐', task_mode: 'assigned', reset_type: 'daily', max_per_cycle: 1, base_points: 10, bounty_points: 0, bounty_pct: 0, overdue_days: 0, total_points: 10, used_count: 0, is_available: true, completed_logs: [] },
-        { chore_id: 'c_demo_3', title: '刷浴室地板與馬桶', time_slot: '每週彈性', task_mode: 'open_pool', reset_type: 'weekly', max_per_cycle: 1, base_points: 18, bounty_points: 4, bounty_pct: 20, overdue_days: 2, total_points: 22, used_count: 0, is_available: true, completed_logs: [] },
-        { chore_id: 'c_demo_2', title: '倒垃圾與資源回收', time_slot: '晚上', task_mode: 'assigned', reset_type: 'daily', max_per_cycle: 1, base_points: 6, bounty_points: 0, bounty_pct: 0, overdue_days: 0, total_points: 6, used_count: 1, is_available: false, completed_logs: [{ executor_id: 'U_PREVIEW_002', points_snapshot: 6, bounty_points: 0, tip_points: 0, is_makeup: false, confirm_status: 'pending' }] }
+        { chore_id: 'c_anchor_demo', title: '洗碗', time_slot: '晚餐', task_mode: 'assigned', reset_type: 'daily', max_per_cycle: 1, base_points: 10, bounty_points: 0, bounty_pct: 0, overdue_days: 0, total_points: 10, used_count: 0, is_available: true, completed_logs: [], is_assigned_to_me: true, description: '' },
+        { chore_id: 'c_demo_3', title: '刷浴室地板與馬桶', time_slot: '每週彈性', task_mode: 'open_pool', reset_type: 'weekly', max_per_cycle: 1, base_points: 18, bounty_points: 4, bounty_pct: 20, overdue_days: 2, total_points: 22, used_count: 0, is_available: true, completed_logs: [], is_assigned_to_me: true, description: '' },
+        { chore_id: 'c_demo_2', title: '倒垃圾與資源回收', time_slot: '晚上', task_mode: 'assigned', reset_type: 'daily', max_per_cycle: 1, base_points: 6, bounty_points: 0, bounty_pct: 0, overdue_days: 0, total_points: 6, used_count: 1, is_available: false, completed_logs: [{ executor_id: 'U_PREVIEW_002', points_snapshot: 6, bounty_points: 0, tip_points: 0, is_makeup: false, confirm_status: 'pending' }], is_assigned_to_me: true, description: '' }
       ],
       yesterday_items: [
         { chore_id: 'c_anchor_demo', title: '洗碗', time_slot: '晚餐', task_mode: 'assigned', reset_type: 'daily', max_per_cycle: 1, base_points: 10, bounty_points: 0, bounty_pct: 0, overdue_days: 0, total_points: 10, used_count: 0, is_available: true, completed_logs: [] }
