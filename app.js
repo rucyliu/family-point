@@ -1,7 +1,7 @@
 /**
  * ============================================================
  * app.js
- * 前端核心控制器（LIFF 認證 / GAS API / 本地快取 / 4 頁籤與模組掛鉤）
+ * 前端核心控制器（移除外部警告框、統計頁 ? 說明彈窗、串接 4 頁籤模組）
  * ============================================================
  */
 
@@ -11,13 +11,12 @@ const APP_CONFIG = {
   CACHE_KEY: 'chore_ledger_bootstrap_v1'
 };
 
-/** 全域前端狀態 */
 const AppState = {
   isMockMode: false,
-  auth: null,            // { line_user_id, display_name, picture_url }
+  auth: null,
   liffEnv: {
     inClient: false,
-    contextType: 'external', // 'group' | 'room' | 'utou' | 'external'
+    contextType: 'external',
     groupId: ''
   },
   currentUser: null,
@@ -26,13 +25,9 @@ const AppState = {
   chores: [],
   dateContext: null,
   activeTab: 'checkin',
-  selectedCalendarDate: '',
   lastSyncedAt: ''
 };
 
-/* ============================================================
- * 工具：非阻斷式頂部 Toast 與 HTML 跳脫
- * ============================================================ */
 const Toast = {
   show(message, type = 'info', durationMs = 2800) {
     const container = document.getElementById('toast-container');
@@ -65,9 +60,6 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-/* ============================================================
- * GAS API 通訊層（使用 text/plain 避開 CORS Preflight）
- * ============================================================ */
 async function callGasApi(action, payload = {}) {
   if (AppState.isMockMode) {
     return mockGasResponse(action, payload);
@@ -84,23 +76,16 @@ async function callGasApi(action, payload = {}) {
     })
   });
 
-  if (!res.ok) {
-    throw new Error(`HTTP 錯誤 (${res.status})`);
-  }
-
+  if (!res.ok) throw new Error(`HTTP 錯誤 (${res.status})`);
   const json = await res.json();
   if (!json.success) {
-    const errMsg = json.error?.message || '伺服器回傳錯誤';
-    const err = new Error(errMsg);
+    const err = new Error(json.error?.message || '伺服器回傳錯誤');
     err.code = json.error?.code;
     throw err;
   }
   return json.data;
 }
 
-/* ============================================================
- * LIFF 身分認證與環境偵測
- * ============================================================ */
 async function initLiffAuth() {
   const isConfigured =
     APP_CONFIG.LIFF_ID &&
@@ -115,16 +100,11 @@ async function initLiffAuth() {
       display_name: '預覽成員 A',
       picture_url: ''
     };
-    AppState.liffEnv = {
-      inClient: false,
-      contextType: 'external',
-      groupId: ''
-    };
+    AppState.liffEnv = { inClient: false, contextType: 'external', groupId: '' };
     return;
   }
 
   await liff.init({ liffId: APP_CONFIG.LIFF_ID });
-
   if (!liff.isLoggedIn()) {
     liff.login();
     return;
@@ -142,23 +122,16 @@ async function initLiffAuth() {
   AppState.liffEnv = {
     inClient: liff.isInClient(),
     contextType: ctx?.type || 'external',
-    groupId: ctx?.type === 'group' ? (ctx.groupId || '') : ''
+    groupId: ctx?.groupId || ctx?.roomId || ''
   };
 }
 
-/* ============================================================
- * Bootstrap 載入與本地快取策略（SWR：先呈現快取，背景同步）
- * ============================================================ */
 function applyBootstrapData(data, fromCache = false) {
   AppState.currentUser = data.current_user;
   AppState.users = data.users || [];
   AppState.config = data.config || {};
   AppState.chores = data.chores || [];
   AppState.dateContext = data.date_context || {};
-
-  if (!AppState.selectedCalendarDate && AppState.dateContext.today_ymd) {
-    AppState.selectedCalendarDate = AppState.dateContext.today_ymd;
-  }
 
   if (!fromCache) {
     AppState.lastSyncedAt = new Date().toLocaleTimeString('zh-TW', {
@@ -168,11 +141,8 @@ function applyBootstrapData(data, fromCache = false) {
       second: '2-digit'
     });
     try {
-      localStorage.setItem(APP_CONFIG.CACHE_KEY, JSON.stringify({
-        savedAt: Date.now(),
-        data
-      }));
-    } catch (_) { /* 忽略無痕模式儲存限制 */ }
+      localStorage.setItem(APP_CONFIG.CACHE_KEY, JSON.stringify({ savedAt: Date.now(), data }));
+    } catch (_) { /* 略過快取寫入錯誤 */ }
   }
 
   document.getElementById('loading-skeleton').classList.add('hidden');
@@ -187,10 +157,11 @@ async function syncBootstrap(showSuccessToast = false) {
     const data = await callGasApi('bootstrap', {});
     applyBootstrapData(data, false);
 
-    // 手動刷新時，一併重拉當前頁籤的業務模組狀態
     if (showSuccessToast) {
       if (AppState.activeTab === 'checkin' && window.CheckinModule) {
         await window.CheckinModule.loadState(true);
+      } else if (AppState.activeTab === 'calendar' && window.CalendarModule) {
+        await window.CalendarModule.loadHistory(true);
       } else if (AppState.activeTab === 'pricing' && window.PricingModule) {
         await window.PricingModule.loadState(true);
       }
@@ -206,49 +177,8 @@ async function syncBootstrap(showSuccessToast = false) {
   }
 }
 
-/* ============================================================
- * 環境偵測橫幅（移除指定群組綁定，只要在 LINE 聊天室內即靜默放行）
- * ============================================================ */
-function renderEnvironmentBanner() {
-  const banner = document.getElementById('env-banner');
-  const iconEl = document.getElementById('env-banner-icon');
-  const titleEl = document.getElementById('env-banner-title');
-  const descEl = document.getElementById('env-banner-desc');
-  const actionsEl = document.getElementById('env-banner-actions');
-
-  banner.className = 'env-banner';
-  actionsEl.innerHTML = '';
-
-  if (AppState.isMockMode) {
-    banner.classList.add('tone-sage');
-    iconEl.className = 'fa-solid fa-flask';
-    titleEl.textContent = '目前為本地預覽模式';
-    descEl.textContent = '請於 app.js 填入 LIFF_ID 與 GAS_API_URL 以啟用真實同步與群組通知。';
-    return;
-  }
-
-  const { inClient, contextType } = AppState.liffEnv;
-  const canDirectSend = inClient && ['group', 'room', 'utou'].includes(contextType);
-
-  // 在任何 LINE 聊天室內開啟（群組／多人／一對一）→ 直接隱藏橫幅
-  if (canDirectSend) {
-    banner.classList.add('hidden');
-    return;
-  }
-
-  // 僅在外部瀏覽器開啟時顯示柔和降級提示
-  banner.classList.add('tone-warn');
-  iconEl.className = 'fa-solid fa-arrow-up-right-from-square';
-  titleEl.textContent = '目前在 LINE 聊天室外開啟';
-  descEl.textContent = '打卡點數仍可正常保存；送出戰報時將改跳出選擇視窗，讓您手動分享至群組。';
-}
-
-/* ============================================================
- * 各視圖渲染與模組委派
- * ============================================================ */
 function renderAll() {
   renderHeader();
-  renderEnvironmentBanner();
   renderCheckinView();
   renderCalendarView();
   renderPricingView();
@@ -261,7 +191,7 @@ function renderHeader() {
   const phaseBadge = document.getElementById('phase-badge');
   const isActive = AppState.config.current_phase === 'active';
 
-  phaseBadge.textContent = isActive ? '運作中' : '建置定價中';
+  phaseBadge.textContent = isActive ? '運作中' : '建置設定中';
   phaseBadge.classList.toggle('is-active', isActive);
 
   if (user) {
@@ -271,60 +201,15 @@ function renderHeader() {
 }
 
 function renderCheckinView() {
-  if (window.CheckinModule) {
-    window.CheckinModule.renderFromBootstrap();
-  }
-}
-
-function renderPricingView() {
-  if (window.PricingModule) {
-    window.PricingModule.renderFromBootstrap();
-  }
+  if (window.CheckinModule) window.CheckinModule.renderFromBootstrap();
 }
 
 function renderCalendarView() {
-  const todayYmd = AppState.dateContext?.today_ymd || new Date().toISOString().slice(0, 10);
-  const [year, month] = todayYmd.split('-').map(Number);
+  if (window.CalendarModule) window.CalendarModule.renderFromBootstrap();
+}
 
-  document.getElementById('calendar-month-title').textContent = `${year} 年 ${month} 月`;
-
-  const firstDay = new Date(year, month - 1, 1);
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const startOffset = (firstDay.getDay() + 6) % 7;
-
-  const gridEl = document.getElementById('calendar-grid');
-  const cells = [];
-
-  for (let i = 0; i < startOffset; i++) {
-    cells.push('<span class="cal-cell is-empty"></span>');
-  }
-
-  for (let day = 1; day <= daysInMonth; day++) {
-    const ymd = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    const isToday = ymd === todayYmd;
-    const isSelected = ymd === AppState.selectedCalendarDate;
-    const classes = ['cal-cell'];
-    if (isToday) classes.push('is-today');
-    if (isSelected) classes.push('is-selected');
-
-    cells.push(`
-      <button type="button" class="${classes.join(' ')}" data-ymd="${ymd}">
-        <span>${day}</span>
-        <span class="cal-dots"></span>
-      </button>
-    `);
-  }
-
-  gridEl.innerHTML = cells.join('');
-  gridEl.querySelectorAll('.cal-cell[data-ymd]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      AppState.selectedCalendarDate = btn.dataset.ymd;
-      renderCalendarView();
-    });
-  });
-
-  document.getElementById('selected-date-title').textContent =
-    `${AppState.selectedCalendarDate || todayYmd} 行程明細`;
+function renderPricingView() {
+  if (window.PricingModule) window.PricingModule.renderFromBootstrap();
 }
 
 function renderStatsView() {
@@ -362,10 +247,6 @@ function renderStatsView() {
   const { inClient, contextType } = AppState.liffEnv;
   const canDirectSend = inClient && ['group', 'room', 'utou'].includes(contextType);
 
-  const modeBadge = document.getElementById('send-mode-badge');
-  modeBadge.textContent = AppState.isMockMode ? '預覽模式' : (canDirectSend ? '直發就緒' : '分享降級');
-  modeBadge.className = canDirectSend ? 'tag tag-sage' : 'tag';
-
   const envLabels = {
     group: 'LINE 群組內',
     room: 'LINE 多人聊天室',
@@ -373,17 +254,15 @@ function renderStatsView() {
     external: '外部瀏覽器'
   };
   document.getElementById('meta-env-type').textContent =
-    AppState.isMockMode ? '本地預覽模式' : (envLabels[contextType] || '外部瀏覽器');
-  document.getElementById('meta-member-count').textContent =
-    `${users.length} / ${AppState.config.max_users || 2}`;
-  document.getElementById('meta-send-mode').textContent =
-    canDirectSend ? '直接發送至當前聊天室' : '手動選擇分享對象';
+    AppState.isMockMode ? '本地預覽' : (envLabels[contextType] || '外部瀏覽器');
+
+  const modeBadge = document.getElementById('send-mode-badge');
+  modeBadge.textContent = AppState.isMockMode ? '預覽模式' : (canDirectSend ? '直發就緒' : '分享降級');
+  modeBadge.className = canDirectSend ? 'tag tag-sage' : 'tag';
+
   document.getElementById('meta-last-sync').textContent = AppState.lastSyncedAt || '快取載入中';
 }
 
-/* ============================================================
- * 4 頁籤路由與互動事件綁定
- * ============================================================ */
 function showActiveTabView() {
   document.querySelectorAll('.tab-view').forEach(view => {
     view.classList.toggle('hidden', view.dataset.tab !== AppState.activeTab);
@@ -394,17 +273,27 @@ function showActiveTabView() {
 }
 
 function switchTab(tabName) {
-  const validTabs = ['checkin', 'calendar', 'pricing', 'stats'];
+  const validTabs = ['checkin', 'calendar', 'stats', 'pricing'];
   if (!validTabs.includes(tabName)) return;
   AppState.activeTab = tabName;
   showActiveTabView();
 
   if (tabName === 'checkin' && window.CheckinModule) {
     window.CheckinModule.loadState(true);
+  } else if (tabName === 'calendar' && window.CalendarModule) {
+    window.CalendarModule.loadHistory(true);
   } else if (tabName === 'pricing' && window.PricingModule) {
     window.PricingModule.loadState(true);
   }
   window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function openSendModeModal() {
+  document.getElementById('send-mode-modal-backdrop')?.classList.remove('hidden');
+}
+
+function closeSendModeModal() {
+  document.getElementById('send-mode-modal-backdrop')?.classList.add('hidden');
 }
 
 function bindEvents() {
@@ -413,16 +302,25 @@ function bindEvents() {
   });
 
   document.getElementById('btn-refresh').addEventListener('click', () => syncBootstrap(true));
+  document.getElementById('btn-send-mode-help')?.addEventListener('click', openSendModeModal);
+  document.getElementById('btn-close-send-mode-modal')?.addEventListener('click', closeSendModeModal);
+  document.getElementById('btn-ok-send-mode')?.addEventListener('click', closeSendModeModal);
+  document.getElementById('send-mode-modal-backdrop')?.addEventListener('click', (e) => {
+    if (e.target.id === 'send-mode-modal-backdrop') closeSendModeModal();
+  });
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'F5') {
       e.preventDefault();
       syncBootstrap(true);
+    } else if (e.key === 'Escape') {
+      closeSendModeModal();
     }
   });
 }
 
 /* ============================================================
- * 本地預覽 Mock 資料（僅未設定 LIFF_ID / GAS_API_URL 時觸發）
+ * 本地預覽 Mock 資料
  * ============================================================ */
 function mockGasResponse(action) {
   const today = new Date().toISOString().slice(0, 10);
@@ -436,18 +334,17 @@ function mockGasResponse(action) {
         { line_user_id: 'U_PREVIEW_002', display_name: '預覽成員 B', theme_color: '#C49678' }
       ],
       config: {
-        family_group_id: '',
         current_phase: 'setup',
         active_version_id: 'v1',
         anchor_chore_id: 'c_anchor_demo',
         anchor_points: '10',
         daily_reset_hour: '4',
-        max_users: '2'
+        allow_single_finalize: 'true'
       },
       chores: [
-        { chore_id: 'c_anchor_demo', title: '洗碗', time_slot: '晚餐', task_mode: 'assigned', reset_type: 'daily', max_per_cycle: 1, is_anchor: true, ai_multiplier: 1.0, final_points: 10, status: 'active' },
-        { chore_id: 'c_demo_2', title: '倒垃圾與資源回收', time_slot: '晚上', task_mode: 'assigned', reset_type: 'daily', max_per_cycle: 1, is_anchor: false, ai_multiplier: 0.6, final_points: 6, status: 'active' },
-        { chore_id: 'c_demo_3', title: '刷浴室地板與馬桶', time_slot: '每週彈性', task_mode: 'open_pool', reset_type: 'weekly', max_per_cycle: 1, is_anchor: false, ai_multiplier: 1.8, final_points: 18, status: 'active' }
+        { chore_id: 'c_anchor_demo', title: '洗碗', time_slot: '晚餐', description: '含洗鍋子與清廚餘濾網', task_mode: 'assigned', schedule_rule: '{"type":"fixed","assignee_id":"U_PREVIEW_001"}', reset_type: 'daily', max_per_cycle: 1, is_anchor: true, ai_multiplier: 1.0, final_points: 10, status: 'active' },
+        { chore_id: 'c_demo_2', title: '倒垃圾與資源回收', time_slot: '晚上', description: '客廳與廚房垃圾分類打包', task_mode: 'assigned', schedule_rule: '{"type":"fixed","assignee_id":"U_PREVIEW_002"}', reset_type: 'daily', max_per_cycle: 1, is_anchor: false, ai_multiplier: 0.6, final_points: 6, status: 'active' },
+        { chore_id: 'c_demo_3', title: '刷浴室地板與馬桶', time_slot: '三樓廁所', description: '刷地板＋刷馬桶＋洗手台', task_mode: 'open_pool', schedule_rule: '', reset_type: 'weekly', max_per_cycle: 1, is_anchor: false, ai_multiplier: 1.8, final_points: 18, status: 'active' }
       ],
       date_context: {
         today_ymd: today,
@@ -458,49 +355,22 @@ function mockGasResponse(action) {
     });
   }
 
-  if (action === 'get_batch_detail') {
-    return Promise.resolve({
-      batch_id: 'bat_demo_01',
-      executor_id: 'U_PREVIEW_002',
-      executor_name: '預覽成員 B',
-      executor_color: '#C49678',
-      target_cycle_key: today,
-      is_makeup: false,
-      confirm_status: 'pending',
-      items: [
-        { title: '倒垃圾與資源回收', time_slot: '晚上', base_points: 6, bounty_points: 0, total_points: 6 },
-        { title: '洗碗', time_slot: '晚餐', base_points: 10, bounty_points: 0, total_points: 10 }
-      ],
-      total_base_points: 16,
-      total_bounty_points: 0,
-      tip_points: 0,
-      tip_note: '[執行備註] 今天回收紙箱特別多',
-      grand_total_points: 16,
-      is_executor_self: false,
-      can_confirm: true
-    });
-  }
-
   return Promise.reject(new Error('本地預覽模式不支援寫入，請於 app.js 填入正式 LIFF_ID 與 GAS_API_URL'));
 }
 
-/* ============================================================
- * 應用程式啟動入口
- * ============================================================ */
 async function startApp() {
   bindEvents();
 
   const urlTab = new URLSearchParams(window.location.search).get('tab');
   if (urlTab) AppState.activeTab = urlTab;
 
-  // 先嘗試讀取本地快取加速首次繪製
   try {
     const cachedRaw = localStorage.getItem(APP_CONFIG.CACHE_KEY);
     if (cachedRaw) {
       const parsed = JSON.parse(cachedRaw);
       if (parsed?.data) applyBootstrapData(parsed.data, true);
     }
-  } catch (_) { /* 略過快取讀取失敗 */ }
+  } catch (_) { /* 略過快取讀取 */ }
 
   try {
     await initLiffAuth();
