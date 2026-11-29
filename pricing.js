@@ -1,16 +1,16 @@
 /**
  * ============================================================
  * pricing.js
- * 家事管理 CRUD、單一錨點、AI 估價與雙人盲配模組（MVP 完整版）
+ * 設定頁：家事項目設定（含必做負責人、分群小到大排序）、點數分配、雙方確認與鎖定啟用
  * ============================================================
  */
 
 const PricingModule = (() => {
   const state = {
     mode: 'manage',      // 'manage' | 'allocate'
-    serverState: null,   // get_pricing_state 回傳值
-    draftMultipliers: {},// { chore_id: 1.2 } 前端滑桿暫存值
-    aiReasons: {},       // { chore_id: '理由...' }
+    serverState: null,
+    draftMultipliers: {},
+    aiReasons: {},
     isLoading: false
   };
 
@@ -53,6 +53,39 @@ const PricingModule = (() => {
     );
   }
 
+  /** 從 schedule_rule 解析負責人（含 __SLOT_2__ 對應） */
+  function parseAssigneeInfo(chore) {
+    if (chore.task_mode !== 'assigned') return null;
+    const raw = String(chore.schedule_rule || '').trim();
+    const users = AppState.users || [];
+    let assigneeId = '';
+
+    if (raw) {
+      try {
+        const rule = JSON.parse(raw);
+        if (rule.assignee_id) assigneeId = String(rule.assignee_id);
+        else if (Number(rule.assignee_slot) === 2) assigneeId = users[1] ? String(users[1].line_user_id) : '__SLOT_2__';
+        else if (Number(rule.assignee_slot) === 1) assigneeId = users[0] ? String(users[0].line_user_id) : '';
+      } catch (_) {
+        if (raw.startsWith('U')) assigneeId = raw;
+      }
+    }
+
+    if (!assigneeId) {
+      return { id: '', name: '未指定負責人', color: '#C27066', missing: true };
+    }
+    if (assigneeId === '__SLOT_2__') {
+      return { id: '__SLOT_2__', name: '第二位家人(待加入)', color: '#C49678', missing: false };
+    }
+    const u = users.find(x => String(x.line_user_id) === assigneeId);
+    return {
+      id: assigneeId,
+      name: u ? u.display_name : '已指定成員',
+      color: u ? (u.theme_color || '#7A90A4') : '#7A90A4',
+      missing: false
+    };
+  }
+
   async function loadState(silent = false) {
     if (AppState.isMockMode) {
       applyServerState(buildMockPricingState());
@@ -64,7 +97,7 @@ const PricingModule = (() => {
       const data = await callGasApi('get_pricing_state', {});
       applyServerState(data);
     } catch (err) {
-      if (!silent) Toast.show(`讀取定價狀態失敗：${err.message}`, 'error');
+      if (!silent) Toast.show(`讀取設定狀態失敗：${err.message}`, 'error');
     } finally {
       state.isLoading = false;
     }
@@ -116,7 +149,7 @@ const PricingModule = (() => {
     document.getElementById('pricing-version-tag').textContent = s.version_id || 'v1';
 
     const badgeDot = document.getElementById('pricing-badge-dot');
-    const needAttention = (s.partner_submitted && !s.my_submitted) || (s.both_submitted && s.current_phase !== 'active');
+    const needAttention = (s.partner_submitted && !s.my_submitted) || (s.can_finalize && s.current_phase !== 'active');
     badgeDot.classList.toggle('hidden', !needAttention);
 
     document.getElementById('pricing-panel-manage').classList.toggle('hidden', state.mode !== 'manage');
@@ -129,64 +162,73 @@ const PricingModule = (() => {
     renderAllocateList(s);
   }
 
+  /* ---------- 4 階段操作指引進度條（已更名為：家事項目設定 / 點數分配 / 雙方確認 / 鎖定啟用） ---------- */
   function renderStepperCard(s) {
     const card = document.getElementById('pricing-stepper-card');
     if (!card) return;
 
     const chores = s.chores || [];
-    const step1Done = chores.length >= 2 && Boolean(s.anchor_chore_id);
-    const step2Done = Boolean(s.my_submitted);
-    const step3Done = Boolean(s.both_submitted || (s.allow_single_finalize && s.my_submitted));
+    const missingAssigneeList = chores.filter(c => c.task_mode === 'assigned' && parseAssigneeInfo(c)?.missing);
+    const hasMissingAssignee = missingAssigneeList.length > 0;
+
+    const step1Done = chores.length >= 2 && Boolean(s.anchor_chore_id) && !hasMissingAssignee;
+    const step2Done = step1Done && Boolean(s.my_submitted);
+    const step3Done = step2Done && Boolean(s.both_submitted || (s.allow_single_finalize && s.my_submitted));
     const step4Done = s.current_phase === 'active';
 
     const steps = [
-      { label: '建立與錨點', done: step1Done },
-      { label: '個人盲配', done: step2Done },
-      { label: '雙方揭曉', done: step3Done },
+      { label: '家事項目設定', done: step1Done },
+      { label: '點數分配', done: step2Done },
+      { label: '雙方確認', done: step3Done },
       { label: '鎖定啟用', done: step4Done }
     ];
 
     let activeIndex = steps.findIndex(st => !st.done);
-    if (activeIndex === -1) activeIndex = 4; // 全部完成
+    if (activeIndex === -1) activeIndex = 4;
 
     let guideHtml = '';
     let actionBtnHtml = '';
 
     if (activeIndex === 0) {
       if (chores.length === 0) {
-        guideHtml = '<strong>步驟 1：</strong>請先點擊下方「新增家事」，建立至少 2 項日常家事。';
+        guideHtml = '<strong>步驟 1（家事項目設定）：</strong>請點擊「新增家事」，建立至少 2 項日常家事並指定必做項負責人。';
         actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="add">新增家事</button>';
       } else if (!s.anchor_chore_id) {
-        guideHtml = '<strong>步驟 1：</strong>請先選定 1 件最有共識的家事作為「單一錨點 (1.0x)」。';
+        guideHtml = '<strong>步驟 1（家事項目設定）：</strong>請選定 1 件最有共識的家事作為「單一錨點 (1.0x)」。';
         actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="anchor">設定錨點</button>';
+      } else if (hasMissingAssignee) {
+        guideHtml = `<strong>步驟 1（家事項目設定）：</strong>尚有 ${missingAssigneeList.length} 項「排班必做」未指定負責人，請點擊編輯補齊。`;
+        if (state.mode !== 'manage') {
+          actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="goto-manage">回項目清單</button>';
+        }
       } else {
-        guideHtml = '<strong>步驟 1：</strong>目前僅有 1 項錨點家事，請再新增至少 1 項家事以進行倍數對照。';
+        guideHtml = '<strong>步驟 1（家事項目設定）：</strong>請再新增至少 1 項家事，才能與錨點進行倍數對照。';
         actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="add">新增家事</button>';
       }
     } else if (activeIndex === 1) {
-      guideHtml = '<strong>步驟 2：</strong>可先點「AI 估算相對倍數」打底，再到「盲配定價」調整滑桿並送出。';
+      guideHtml = '<strong>步驟 2（點數分配）：</strong>可先點「AI 估算相對倍數」打底，再到「點數分配」調整滑桿並送出。';
       if (state.mode !== 'allocate') {
-        actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="goto-allocate">去盲配</button>';
+        actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="goto-allocate">去分配</button>';
       }
     } else if (activeIndex === 2) {
       guideHtml = s.partner_joined
-        ? `<strong>步驟 3（等待中）：</strong>您已提交！正等待 ${escapeHtml(s.partner_name)} 提交盲配後同步揭曉。`
-        : '<strong>步驟 3（等待中）：</strong>您已提交！請通知另一位家人從群組開啟連結加入並提交盲配。';
+        ? `<strong>步驟 3（雙方確認中）：</strong>您已提交！正等待 ${escapeHtml(s.partner_name)} 完成點數分配後同步揭曉。`
+        : '<strong>步驟 3（雙方確認中）：</strong>您已提交！請通知另一位家人開啟連結加入並完成點數分配。';
     } else if (activeIndex === 3) {
       if (s.allow_single_finalize && !s.both_submitted) {
-        guideHtml = '<strong>步驟 4（測試模式）：</strong>已略過等待對方，可於「盲配定價」頁底直接鎖定啟用！';
+        guideHtml = '<strong>步驟 4（測試模式）：</strong>已略過等待對方，可於「點數分配」頁底直接鎖定啟用！';
       } else if (s.divergence_count > 0) {
-        guideHtml = `<strong>步驟 4：</strong>已揭曉！有 ${s.divergence_count} 項差距達 2 倍以上，聊聊微調後即可鎖定啟用。`;
+        guideHtml = `<strong>步驟 4（鎖定啟用）：</strong>雙方已揭曉！有 ${s.divergence_count} 項差距達 2 倍以上，聊聊微調後即可鎖定啟用。`;
       } else {
-        guideHtml = '<strong>步驟 4：</strong>雙方已達成共識！請於「盲配定價」頁底點擊「鎖定並啟用」開始打卡。';
+        guideHtml = '<strong>步驟 4（鎖定啟用）：</strong>雙方已確認達成共識！請於「點數分配」頁底點擊「鎖定並啟用」。';
       }
       if (state.mode !== 'allocate') {
         actionBtnHtml = '<button class="btn btn-sm btn-primary" type="button" data-stepper-act="goto-allocate">前往啟用</button>';
       }
     } else {
       guideHtml = s.is_locked_by_cooldown
-        ? `<strong>已完成啟用：</strong>目前可於「今日打卡」累積點數（下次開放微調日：${escapeHtml(s.next_editable_date)}）。`
-        : '<strong>已啟用運作中：</strong>可隨時於「今日打卡」累積點數，或至「盲配定價」微調點數。';
+        ? `<strong>已鎖定啟用：</strong>目前可於「今日打卡」累積點數（下次開放微調日：${escapeHtml(s.next_editable_date)}）。`
+        : '<strong>已啟用運作中：</strong>可於「今日打卡」累積點數，或視需求微調項目與點數。';
       actionBtnHtml = '<button class="btn btn-sm" type="button" data-stepper-act="goto-checkin">去打卡</button>';
     }
 
@@ -211,6 +253,7 @@ const PricingModule = (() => {
 
     card.querySelector('[data-stepper-act="add"]')?.addEventListener('click', () => openChoreModal(null));
     card.querySelector('[data-stepper-act="anchor"]')?.addEventListener('click', openAnchorModal);
+    card.querySelector('[data-stepper-act="goto-manage"]')?.addEventListener('click', () => switchPricingMode('manage'));
     card.querySelector('[data-stepper-act="goto-allocate"]')?.addEventListener('click', () => switchPricingMode('allocate'));
     card.querySelector('[data-stepper-act="goto-checkin"]')?.addEventListener('click', () => switchTab('checkin'));
   }
@@ -229,10 +272,11 @@ const PricingModule = (() => {
         `已鎖定基準：「${anchorChore.title}${slot}」= ${anchorPts} 點數（1.0x）。其他家事皆相對於此項調整倍數。`;
     } else {
       summaryEl.textContent =
-        '尚未指定錨點家事。請先新增家事並將最有共識的一項設為單一錨點（1.0x），即可啟用 AI 估價與盲配。';
+        '尚未指定錨點家事。請先新增家事並將最有共識的一項設為單一錨點（1.0x），即可啟用 AI 估價與點數分配。';
     }
   }
 
+  /* ---------- 家事項目清單：依執行軌道分群，同群內點數由小到大排序 ---------- */
   function renderManageList(chores) {
     const listEl = document.getElementById('pricing-manage-list');
     if (chores.length === 0) {
@@ -246,41 +290,76 @@ const PricingModule = (() => {
     }
 
     const anchorPts = Number(state.serverState?.anchor_points || AppState.config.anchor_points) || 10;
+    const getSortPoints = (c) => Number(c.final_points) || calcPoints(c.ai_multiplier || 1, anchorPts);
 
-    listEl.innerHTML = chores.map(c => {
-      const anchor = isAnchorChore(c);
-      const pts = Number(c.final_points) || calcPoints(c.ai_multiplier || 1, anchorPts);
-      const ptsLabel = Number(c.final_points) ? `${pts} 點數` : `AI 預估 ${pts} 點數`;
+    const groups = [
+      { key: 'assigned', title: '排班必做', icon: 'fa-solid fa-calendar-check' },
+      { key: 'open_pool', title: '彈性公共', icon: 'fa-solid fa-hand-sparkles' }
+    ];
+
+    const groupsHtml = groups.map(g => {
+      const items = chores
+        .filter(c => (c.task_mode === 'open_pool' ? 'open_pool' : 'assigned') === g.key)
+        .sort((a, b) => {
+          const diff = getSortPoints(a) - getSortPoints(b);
+          return diff !== 0 ? diff : String(a.title).localeCompare(String(b.title), 'zh-Hant');
+        });
+
+      const rowsHtml = items.length === 0
+        ? '<p class="micro-note" style="padding:6px 10px;">此軌道尚無家事項目</p>'
+        : items.map(c => {
+            const anchor = isAnchorChore(c);
+            const pts = getSortPoints(c);
+            const ptsLabel = Number(c.final_points) ? `${pts} 點數` : `預估 ${pts} 點數`;
+            const owner = parseAssigneeInfo(c);
+            const ownerHtml = owner
+              ? `<span class="assignee-chip ${owner.missing ? 'missing' : ''}">
+                   <i class="fa-solid fa-circle" style="font-size:6px;color:${owner.color};"></i>
+                   ${escapeHtml(owner.name)}
+                 </span>`
+              : '';
+
+            return `
+              <div class="chore-row">
+                <div class="chore-main">
+                  <span class="chore-name">
+                    ${anchor ? '<i class="fa-solid fa-anchor" style="color:var(--accent-sage);margin-right:4px;"></i>' : ''}
+                    ${escapeHtml(c.title)}
+                    ${c.time_slot ? `<span class="tag" style="margin-left:4px;">${escapeHtml(c.time_slot)}</span>` : ''}
+                  </span>
+                  <span class="chore-meta">
+                    ${ownerHtml}
+                    <span>${resetLabel(c)}</span>
+                    <span>·</span>
+                    <span style="color:var(--accent-sage);font-weight:600;">${ptsLabel}</span>
+                  </span>
+                </div>
+                <div class="chore-row-actions">
+                  <button class="btn-ghost-icon" type="button" data-action="edit" data-id="${c.chore_id}" title="編輯">
+                    <i class="fa-regular fa-pen-to-square"></i>
+                  </button>
+                  ${anchor ? '' : `
+                    <button class="btn-ghost-icon danger" type="button" data-action="archive" data-id="${c.chore_id}" title="封存">
+                      <i class="fa-regular fa-trash-can"></i>
+                    </button>
+                  `}
+                </div>
+              </div>
+            `;
+          }).join('');
 
       return `
-        <div class="chore-row">
-          <div class="chore-main">
-            <span class="chore-name">
-              ${anchor ? '<i class="fa-solid fa-anchor" style="color:var(--accent-sage);margin-right:4px;"></i>' : ''}
-              ${escapeHtml(c.title)}
-              ${c.time_slot ? `<span class="tag" style="margin-left:4px;">${escapeHtml(c.time_slot)}</span>` : ''}
-            </span>
-            <span class="chore-meta">
-              <span>${c.task_mode === 'assigned' ? '排班必做' : '彈性公共'}</span>
-              <span>·</span>
-              <span>${resetLabel(c)}</span>
-              <span>·</span>
-              <span style="color:var(--accent-sage);font-weight:600;">${ptsLabel}</span>
-            </span>
+        <div class="chore-group-block">
+          <div class="chore-group-header ${g.key}">
+            <span><i class="${g.icon}" style="margin-right:5px;"></i>${g.title}</span>
+            <span>${items.length} 項 · 點數小到大</span>
           </div>
-          <div class="chore-row-actions">
-            <button class="btn-ghost-icon" type="button" data-action="edit" data-id="${c.chore_id}" title="編輯">
-              <i class="fa-regular fa-pen-to-square"></i>
-            </button>
-            ${anchor ? '' : `
-              <button class="btn-ghost-icon danger" type="button" data-action="archive" data-id="${c.chore_id}" title="封存">
-                <i class="fa-regular fa-trash-can"></i>
-              </button>
-            `}
-          </div>
+          <div class="item-list">${rowsHtml}</div>
         </div>
       `;
     }).join('');
+
+    listEl.innerHTML = groupsHtml;
 
     listEl.querySelectorAll('[data-action="edit"]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -298,8 +377,8 @@ const PricingModule = (() => {
     const myName = AppState.currentUser?.display_name || '我';
     const partnerName = s.partner_joined ? s.partner_name : '待第二位成員加入';
 
-    let headline = '雙人盲配進行中';
-    let desc = '在雙方都點選「提交我的盲配」前，彼此不會看到對方的設定數值。';
+    let headline = '點數分配進行中';
+    let desc = '在雙方都提交點數分配前，彼此不會看到對方的設定數值。';
     let tagHtml = '<span class="tag">保密中</span>';
 
     if (s.is_locked_by_cooldown) {
@@ -308,12 +387,12 @@ const PricingModule = (() => {
       tagHtml = '<span class="tag tag-sage">冷卻保護</span>';
     } else if (!s.partner_joined) {
       headline = '等待另一位家人加入系統';
-      desc = '你可以先調整並提交自己的倍數；另一位家人從雙人群組點開連結加入後即可進行揭曉。';
+      desc = '你可以先調整並提交自己的倍數；另一位家人從群組開啟連結加入後即可進行雙方確認。';
       tagHtml = '<span class="tag tag-warn">1 / 2 人</span>';
     } else if (s.both_submitted) {
-      headline = s.divergence_count > 0 ? `雙方已揭曉（有 ${s.divergence_count} 項建議聊聊）` : '雙方已揭曉，達成高度共識！';
+      headline = s.divergence_count > 0 ? `雙方已揭曉（有 ${s.divergence_count} 項建議聊聊）` : '雙方已確認，達成高度共識！';
       desc = s.divergence_count > 0
-        ? '標紅項目代表兩人給分差距達 2 倍以上，建議聊聊彼此的體感負擔後再重新提交或直接採平均值鎖定。'
+        ? '標紅項目代表兩人給分差距達 2 倍以上，建議聊聊彼此的體感負擔後再重新提交或採平均值鎖定。'
         : '所有項目差距皆在合理範圍內，確認無誤即可鎖定平均點數並啟用家事。';
       tagHtml = s.divergence_count > 0
         ? `<span class="tag tag-warn">分歧 ${s.divergence_count} 項</span>`
@@ -349,7 +428,7 @@ const PricingModule = (() => {
       listEl.innerHTML = `
         <div class="empty-state">
           <i class="fa-solid fa-anchor"></i>
-          <p>請先於「項目管理」指定一件單一錨點家事，才能開始相對倍數盲配。</p>
+          <p>請先於「項目管理」指定一件單一錨點家事，才能開始點數分配。</p>
         </div>
       `;
       footerEl.innerHTML = '';
@@ -434,16 +513,7 @@ const PricingModule = (() => {
 
           <div class="slider-row">
             <button class="step-btn" type="button" data-step="-0.1" data-cid="${cid}" ${disabledAttr}>−</button>
-            <input
-              class="mult-slider"
-              type="range"
-              min="0.2"
-              max="4.0"
-              step="0.1"
-              value="${mult}"
-              data-slider-for="${cid}"
-              ${disabledAttr}
-            />
+            <input class="mult-slider" type="range" min="0.2" max="4.0" step="0.1" value="${mult}" data-slider-for="${cid}" ${disabledAttr} />
             <button class="step-btn" type="button" data-step="0.1" data-cid="${cid}" ${disabledAttr}>+</button>
             <span class="mult-readout" data-mult-for="${cid}">${mult.toFixed(1)}x</span>
           </div>
@@ -468,16 +538,12 @@ const PricingModule = (() => {
     };
 
     listEl.querySelectorAll('.mult-slider').forEach(input => {
-      input.addEventListener('input', () => {
-        updateCardDisplay(input.dataset.sliderFor, Number(input.value));
-      });
+      input.addEventListener('input', () => updateCardDisplay(input.dataset.sliderFor, Number(input.value)));
     });
-
     listEl.querySelectorAll('.step-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const cid = btn.dataset.cid;
-        const curr = state.draftMultipliers[cid] ?? 1.0;
-        updateCardDisplay(cid, curr + Number(btn.dataset.step));
+        updateCardDisplay(cid, (state.draftMultipliers[cid] ?? 1.0) + Number(btn.dataset.step));
       });
     });
 
@@ -498,7 +564,7 @@ const PricingModule = (() => {
       footerEl.innerHTML = `
         <button id="btn-save-draft-alloc" class="btn" type="button">暫存草稿</button>
         <button id="btn-submit-alloc" class="btn ${canFinalize ? '' : 'btn-primary'}" type="button">
-          ${s.my_submitted ? '更新並重新提交' : '提交我的盲配'}
+          ${s.my_submitted ? '更新並重新提交' : '提交我的分配'}
         </button>
         ${canFinalize ? `
           <button id="btn-finalize-pricing" class="btn btn-primary" type="button">
@@ -525,14 +591,11 @@ const PricingModule = (() => {
     if (btn) btn.disabled = true;
 
     try {
-      const data = await callGasApi('submit_allocations', {
-        allocations,
-        is_submitted: isSubmit
-      });
+      const data = await callGasApi('submit_allocations', { allocations, is_submitted: isSubmit });
       applyServerState(data);
       Toast.show(
         isSubmit
-          ? (data.both_submitted ? '雙方都已提交！已揭曉平均點數' : '已提交盲配，等待對方完成後同步揭曉')
+          ? (data.both_submitted ? '雙方都已提交！已揭曉平均點數' : '已提交點數分配，等待對方完成後同步確認')
           : '已暫存配點草稿',
         'success'
       );
@@ -555,8 +618,11 @@ const PricingModule = (() => {
       if (window.CheckinModule) await window.CheckinModule.loadState(true);
       Toast.show('點數已鎖定並正式啟用！可前往「今日打卡」開始使用', 'success', 3600);
     } catch (err) {
-      Toast.show(err.message, 'error');
-      if (btn) btn.disabled = false;
+      Toast.show(err.message, 'error', 4200);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '鎖定並啟用';
+      }
     }
   }
 
@@ -565,7 +631,7 @@ const PricingModule = (() => {
       const data = await callGasApi('start_new_pricing_round', {});
       state.draftMultipliers = {};
       applyServerState(data);
-      Toast.show(`已開啟新一輪盲配版本（${data.version_id}）`, 'success');
+      Toast.show(`已開啟新一輪分配版本（${data.version_id}）`, 'success');
     } catch (err) {
       Toast.show(err.message, 'error');
     }
@@ -599,7 +665,7 @@ const PricingModule = (() => {
         }
       });
       applyServerState(data);
-      Toast.show(`AI 估算完成（${data.ai_model_used || 'Gemini'}）！已切換至盲配頁檢視`, 'success');
+      Toast.show(`AI 估算完成（${data.ai_model_used || 'Gemini'}）！已切換至點數分配頁`, 'success');
       switchPricingMode('allocate');
     } catch (err) {
       Toast.show(err.message, 'error', 4200);
@@ -619,7 +685,23 @@ const PricingModule = (() => {
     }
   }
 
-  /* ---------- 新增／編輯家事 Modal 與即時去重 ---------- */
+  /* ---------- 新增／編輯家事 Modal（含排班必做指定負責人） ---------- */
+  function populateAssigneeSelect(selectedValue = '') {
+    const select = document.getElementById('cf-assignee');
+    const users = AppState.users || [];
+    const options = ['<option value="">請選擇指定負責人</option>'];
+
+    users.forEach(u => {
+      options.push(`<option value="${escapeHtml(u.line_user_id)}">${escapeHtml(u.display_name)}</option>`);
+    });
+    if (users.length < 2) {
+      options.push('<option value="__SLOT_2__">第二位家人（加入後自動對應）</option>');
+    }
+
+    select.innerHTML = options.join('');
+    select.value = selectedValue || '';
+  }
+
   function openChoreModal(chore = null) {
     const backdrop = document.getElementById('chore-modal-backdrop');
     document.getElementById('chore-modal-title').textContent = chore ? '編輯家事項目' : '新增家事項目';
@@ -635,6 +717,9 @@ const PricingModule = (() => {
     document.getElementById('cf-bounty-pct').value = chore?.bounty_daily_pct ?? 10;
     document.getElementById('cf-is-anchor').checked = chore ? isAnchorChore(chore) : (AppState.chores.length === 0);
 
+    const existingOwner = chore ? parseAssigneeInfo(chore) : null;
+    populateAssigneeSelect(existingOwner ? existingOwner.id : (AppState.currentUser?.line_user_id || ''));
+
     syncChoreFormVisibility();
     checkLocalDuplicate();
     backdrop.classList.remove('hidden');
@@ -648,9 +733,13 @@ const PricingModule = (() => {
   function syncChoreFormVisibility() {
     const mode = document.getElementById('cf-task-mode').value;
     const reset = document.getElementById('cf-reset-type').value;
+    const isAssigned = mode === 'assigned';
+
+    document.getElementById('cf-assignee-group').classList.toggle('hidden', !isAssigned);
+    document.getElementById('cf-assignee').required = isAssigned;
     document.getElementById('cf-cooldown-group').classList.toggle('hidden', reset !== 'cooldown');
-    document.getElementById('cf-penalty-group').classList.toggle('hidden', mode !== 'assigned');
-    document.getElementById('cf-bounty-group').classList.toggle('hidden', mode !== 'open_pool');
+    document.getElementById('cf-penalty-group').classList.toggle('hidden', !isAssigned);
+    document.getElementById('cf-bounty-group').classList.toggle('hidden', isAssigned);
   }
 
   function checkLocalDuplicate() {
@@ -671,6 +760,21 @@ const PricingModule = (() => {
 
   async function onSubmitChoreForm(e) {
     e.preventDefault();
+    const taskMode = document.getElementById('cf-task-mode').value;
+    const assigneeVal = document.getElementById('cf-assignee').value;
+
+    if (taskMode === 'assigned' && !assigneeVal) {
+      Toast.show('排班必做項目請先選擇指定負責人', 'warn');
+      return;
+    }
+
+    let scheduleRule = '';
+    if (taskMode === 'assigned') {
+      scheduleRule = assigneeVal === '__SLOT_2__'
+        ? JSON.stringify({ type: 'fixed', assignee_slot: 2 })
+        : JSON.stringify({ type: 'fixed', assignee_id: assigneeVal });
+    }
+
     const btn = document.getElementById('btn-submit-chore');
     btn.disabled = true;
     btn.textContent = '儲存中...';
@@ -681,7 +785,8 @@ const PricingModule = (() => {
         title: document.getElementById('cf-title').value.trim(),
         time_slot: document.getElementById('cf-time-slot').value.trim(),
         description: document.getElementById('cf-desc').value.trim(),
-        task_mode: document.getElementById('cf-task-mode').value,
+        task_mode: taskMode,
+        schedule_rule: scheduleRule,
         reset_type: document.getElementById('cf-reset-type').value,
         max_per_cycle: Number(document.getElementById('cf-max-cycle').value) || 1,
         cooldown_days: Number(document.getElementById('cf-cooldown-days').value) || 7,
@@ -702,7 +807,6 @@ const PricingModule = (() => {
     }
   }
 
-  /* ---------- 單一錨點基準設定 Modal ---------- */
   function openAnchorModal() {
     const chores = state.serverState?.chores || AppState.chores || [];
     if (chores.length === 0) {
@@ -761,6 +865,9 @@ const PricingModule = (() => {
       anchor_points: 10,
       next_editable_date: '',
       is_locked_by_cooldown: false,
+      allow_single_finalize: true,
+      can_finalize: true,
+      unassigned_assigned_count: 0,
       partner_joined: true,
       partner_name: '預覽成員 B',
       partner_color: '#C49678',
@@ -769,14 +876,8 @@ const PricingModule = (() => {
       both_submitted: true,
       divergence_count: 1,
       chores: AppState.chores,
-      my_allocations: {
-        c_demo_2: { multiplier: 0.6, allocated_points: 6, is_submitted: true },
-        c_demo_3: { multiplier: 2.4, allocated_points: 24, is_submitted: true }
-      },
-      partner_allocations: {
-        c_demo_2: { multiplier: 0.7, allocated_points: 7, is_submitted: true },
-        c_demo_3: { multiplier: 1.0, allocated_points: 10, is_submitted: true }
-      },
+      my_allocations: { c_demo_2: { multiplier: 0.6 }, c_demo_3: { multiplier: 2.4 } },
+      partner_allocations: { c_demo_2: { multiplier: 0.7 }, c_demo_3: { multiplier: 1.0 } },
       comparison: {
         c_anchor_demo: { my_multiplier: 1, partner_multiplier: 1, avg_multiplier: 1, suggested_points: 10, divergence_ratio: 1, has_divergence: false },
         c_demo_2: { my_multiplier: 0.6, partner_multiplier: 0.7, avg_multiplier: 0.65, suggested_points: 7, divergence_ratio: 1.17, has_divergence: false },
@@ -805,7 +906,6 @@ const PricingModule = (() => {
     document.getElementById('btn-cancel-anchor')?.addEventListener('click', closeAnchorModal);
     document.getElementById('anchor-form')?.addEventListener('submit', onSubmitAnchorForm);
 
-    // 取代原本直接綁 runAiEstimate 的那一行
     document.getElementById('btn-ai-estimate')?.addEventListener('click', openAiConfirmModal);
     document.getElementById('btn-close-ai-modal')?.addEventListener('click', closeAiConfirmModal);
     document.getElementById('btn-cancel-ai-run')?.addEventListener('click', closeAiConfirmModal);
