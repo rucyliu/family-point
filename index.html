@@ -1,28 +1,18 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
-
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport"
-    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>家事點數帳本</title>
 
-  <!-- 字體：Plus Jakarta Sans + Noto Sans TC -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-    rel="stylesheet" />
-
-  <!-- Font Awesome 6 -->
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
-
-  <!-- LINE LIFF SDK v2 -->
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 
   <link rel="stylesheet" href="styles.css" />
 </head>
-
 <body>
   <!-- 頂部非阻斷式 Toast 容器 -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -49,21 +39,8 @@
       </div>
     </header>
 
-    <!-- 非群組環境 / 群組綁定提示橫幅 -->
-    <section id="env-banner" class="env-banner hidden" role="status">
-      <div class="env-banner-body">
-        <i id="env-banner-icon" class="fa-solid fa-circle-info"></i>
-        <div class="env-banner-text">
-          <p id="env-banner-title" class="env-banner-title"></p>
-          <p id="env-banner-desc" class="env-banner-desc"></p>
-        </div>
-      </div>
-      <div id="env-banner-actions" class="env-banner-actions"></div>
-    </section>
-
     <!-- 主內容區（4 頁籤視圖） -->
     <main class="app-main">
-      <!-- Loading Skeleton（初次冷啟動顯示） -->
       <div id="loading-skeleton" class="skeleton-wrap">
         <div class="skeleton-card"></div>
         <div class="skeleton-card tall"></div>
@@ -71,7 +48,6 @@
 
       <!-- ==================== TAB 1：今日打卡 ==================== -->
       <section id="view-checkin" class="tab-view hidden" data-tab="checkin">
-        <!-- 日期切換膠囊 -->
         <div class="date-switch-bar">
           <div class="segmented-control">
             <button class="seg-btn active" data-day="today" type="button">
@@ -84,10 +60,10 @@
           <span id="reset-hour-hint" class="micro-note">每日 04:00 重置</span>
         </div>
 
-        <!-- 對方待我按「辛苦了」的戰報卡（站內直接確認，不怕漏看群組） -->
+        <!-- 對方待確認戰報提示卡 -->
         <div id="partner-pending-wrap" class="hidden"></div>
 
-        <!-- 昨日待確認排班提醒卡 -->
+        <!-- 昨日待確認排班提醒卡（僅提示自己負責的項目） -->
         <div id="yesterday-alert-card" class="card card-alert hidden">
           <div class="card-head">
             <h2 class="card-title"><i class="fa-regular fa-clock"></i> 昨日待確認排班</h2>
@@ -101,23 +77,35 @@
           </div>
         </div>
 
-        <!-- 可勾選家事清單卡片 -->
-        <div class="card">
+        <!-- 區塊 A：我的排班必做（僅顯示負責人為自己） -->
+        <div id="checkin-assigned-card" class="card card-track-assigned">
           <div class="card-head">
-            <h2 id="checkin-list-title" class="card-title">今日可執行項目</h2>
-            <span id="checkin-count-tag" class="tag">0 項</span>
+            <h2 id="checkin-assigned-title" class="card-title">
+              <i class="fa-solid fa-calendar-check" style="color:var(--member-a);"></i> 我的排班必做
+            </h2>
+            <span id="checkin-assigned-count" class="tag tag-assigned">0 項</span>
           </div>
-
-          <div id="checkin-list" class="item-list"></div>
-
-          <!-- 執行變數備註（有勾選項目時展開） -->
-          <div id="checkin-note-wrap" class="checkin-note-wrap hidden">
-            <label for="checkin-batch-note" class="micro-note">今日執行備註（選填，例：今天油垢特別多）</label>
-            <input id="checkin-batch-note" type="text" maxlength="100" placeholder="會一併顯示在戰報卡片給對方看" />
-          </div>
+          <div id="checkin-assigned-list" class="item-list"></div>
         </div>
 
-        <!-- 本週期已完成清單（防重複打卡參考） -->
+        <!-- 區塊 B：彈性公共項目（雙方皆可認領完成） -->
+        <div id="checkin-open-card" class="card card-track-open">
+          <div class="card-head">
+            <h2 id="checkin-open-title" class="card-title">
+              <i class="fa-solid fa-hand-sparkles" style="color:var(--member-b);"></i> 彈性公共項目
+            </h2>
+            <span id="checkin-open-count" class="tag tag-open">0 項</span>
+          </div>
+          <div id="checkin-open-list" class="item-list"></div>
+        </div>
+
+        <!-- 執行變數備註（有勾選任何項目時出現） -->
+        <div id="checkin-note-wrap" class="card checkin-note-card hidden">
+          <label for="checkin-batch-note" class="micro-note">本次執行備註（選填，例：今天油垢特別多）</label>
+          <input id="checkin-batch-note" type="text" maxlength="100" placeholder="會一併顯示在戰報卡片給對方看" />
+        </div>
+
+        <!-- 本週期已完成清單 -->
         <div id="completed-section" class="card hidden">
           <div class="card-head">
             <h2 class="card-title"><i class="fa-regular fa-circle-check"></i> 本週期已完成</h2>
@@ -127,44 +115,90 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 2：月曆排班 ==================== -->
+      <!-- ==================== TAB 2：月曆排班（打卡矩陣＋熱力圖） ==================== -->
       <section id="view-calendar" class="tab-view hidden" data-tab="calendar">
-        <div class="card">
+        <!-- 卡片 1：全項目近 5 日打卡狀態矩陣（比照參考圖 1） -->
+        <div class="card card-matrix">
           <div class="card-head">
-            <h2 id="calendar-month-title" class="card-title">---- 年 -- 月</h2>
-            <div class="calendar-legend">
-              <span><i class="legend-dot solid"></i> 排班必做</span>
-              <span><i class="legend-dot hollow"></i> 彈性認領</span>
+            <h2 class="card-title"><i class="fa-solid fa-list-check"></i> 打卡紀錄狀態</h2>
+            <div class="cal-pager">
+              <button id="btn-cal-prev" class="icon-btn-sm" type="button" title="看更早 5 天">
+                <i class="fa-solid fa-chevron-left"></i>
+              </button>
+              <span id="cal-range-label" class="micro-note">近 5 日</span>
+              <button id="btn-cal-next" class="icon-btn-sm" type="button" title="看較新 5 天" disabled>
+                <i class="fa-solid fa-chevron-right"></i>
+              </button>
             </div>
           </div>
 
-          <div class="calendar-weekdays">
-            <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+          <div class="matrix-table">
+            <div id="cal-matrix-head" class="matrix-head"></div>
+            <div id="cal-matrix-body" class="matrix-body"></div>
           </div>
-          <div id="calendar-grid" class="calendar-grid"></div>
+        </div>
+
+        <!-- 卡片 2：單項近 12 週打卡熱力圖（比照參考圖 2） -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title"><i class="fa-regular fa-calendar-days"></i> 單項日曆紀錄</h2>
+            <span id="cal-heatmap-summary" class="tag">近 12 週</span>
+          </div>
+
+          <div class="heatmap-controls">
+            <select id="cal-heatmap-chore-select" class="heatmap-select"></select>
+            <div id="cal-heatmap-legend" class="heatmap-legend"></div>
+          </div>
+
+          <div id="cal-heatmap-scroll" class="heatmap-scroll">
+            <div id="cal-heatmap-grid" class="heatmap-outer"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3：統計 ==================== -->
+      <section id="view-stats" class="tab-view hidden" data-tab="stats">
+        <div class="card">
+          <div class="card-head">
+            <h2 id="stats-month-title" class="card-title">本月點數統計</h2>
+          </div>
+          <div id="members-overview" class="members-overview"></div>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h2 id="selected-date-title" class="card-title">當日行程明細</h2>
-            <span class="tag">待擴充</span>
+            <h2 class="card-title">系統狀態</h2>
           </div>
-          <p class="card-desc">
-            點擊上方日期可預覽當日資訊；排班規則展開、提前換班與彈性提前認領將於後續階段接入。
-          </p>
+          <dl class="meta-kv-list">
+            <div class="meta-kv-row">
+              <dt>LINE 執行環境</dt>
+              <dd class="env-value-group">
+                <span id="meta-env-type">偵測中</span>
+                <span id="send-mode-badge" class="tag">偵測中</span>
+                <button id="btn-send-mode-help" class="help-icon-btn" type="button" aria-label="說明分享降級模式" title="查看發送模式說明">
+                  <i class="fa-regular fa-circle-question"></i>
+                </button>
+              </dd>
+            </div>
+            <div class="meta-kv-row">
+              <dt>最後同步時間</dt>
+              <dd id="meta-last-sync">--</dd>
+            </div>
+          </dl>
         </div>
       </section>
 
-      <!-- ==================== TAB 3：家事定價 ==================== -->
+      <!-- ==================== TAB 4：設定 ==================== -->
       <section id="view-pricing" class="tab-view hidden" data-tab="pricing">
         <!-- 4 階段操作指引進度條 -->
         <div id="pricing-stepper-card" class="card card-stepper"></div>
-        <!-- 子頁籤切換：項目管理 vs 盲配定價 -->
+
+        <!-- 子頁籤切換：項目管理 vs 點數分配 -->
         <div class="pricing-toolbar">
           <div class="segmented-control">
             <button class="seg-btn active" data-pricing-mode="manage" type="button">項目管理</button>
             <button class="seg-btn" data-pricing-mode="allocate" type="button">
-              盲配定價 <span id="pricing-badge-dot" class="inline-dot hidden"></span>
+              點數分配 <span id="pricing-badge-dot" class="inline-dot hidden"></span>
             </button>
           </div>
           <span id="pricing-version-tag" class="tag">v1</span>
@@ -187,20 +221,20 @@
           </div>
         </div>
 
-        <!-- 子視圖 A：家事項目管理 -->
+        <!-- 子視圖 A：家事項目清單（依執行軌道分群，點數由小到大） -->
         <div id="pricing-panel-manage" class="pricing-panel">
           <div class="card">
             <div class="card-head">
-              <h2 class="card-title">共享家事清單</h2>
+              <h2 class="card-title">家事項目清單</h2>
               <button id="btn-add-chore" class="btn btn-sm btn-primary" type="button">
                 <i class="fa-solid fa-plus"></i> 新增家事
               </button>
             </div>
-            <div id="pricing-manage-list" class="item-list"></div>
+            <div id="pricing-manage-list" class="grouped-chore-list"></div>
           </div>
         </div>
 
-        <!-- 子視圖 B：雙方盲配定價 -->
+        <!-- 子視圖 B：點數分配與雙方確認 -->
         <div id="pricing-panel-allocate" class="pricing-panel hidden">
           <div id="blind-status-card" class="card"></div>
 
@@ -214,44 +248,9 @@
           </div>
         </div>
       </section>
-
-      <!-- ==================== TAB 4：月結統計 ==================== -->
-      <section id="view-stats" class="tab-view hidden" data-tab="stats">
-        <div class="card">
-          <div class="card-head">
-            <h2 id="stats-month-title" class="card-title">本月點數統計</h2>
-          </div>
-          <div id="members-overview" class="members-overview"></div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h2 class="card-title">系統狀態</h2>
-            <span id="send-mode-badge" class="tag">偵測中</span>
-          </div>
-          <dl class="meta-kv-list">
-            <div class="meta-kv-row">
-              <dt>LINE 執行環境</dt>
-              <dd id="meta-env-type">偵測中</dd>
-            </div>
-            <div class="meta-kv-row">
-              <dt>已綁定成員數</dt>
-              <dd id="meta-member-count">-- / 2</dd>
-            </div>
-            <div class="meta-kv-row">
-              <dt>戰報發送模式</dt>
-              <dd id="meta-send-mode">偵測中</dd>
-            </div>
-            <div class="meta-kv-row">
-              <dt>最後同步時間</dt>
-              <dd id="meta-last-sync">--</dd>
-            </div>
-          </dl>
-        </div>
-      </section>
     </main>
 
-    <!-- 睡前批次打卡懸浮操作列（有勾選時自動顯示） -->
+    <!-- 睡前批次打卡懸浮操作列 -->
     <div id="batch-submit-bar" class="batch-submit-bar hidden">
       <div class="batch-bar-info">
         <span id="batch-selected-summary" class="batch-count">已選 0 項</span>
@@ -262,7 +261,7 @@
       </button>
     </div>
 
-    <!-- 底部 4 頁籤導覽列 -->
+    <!-- 底部 4 頁籤導覽列（新順序：今日打卡 / 月曆排班 / 統計 / 設定） -->
     <nav class="bottom-nav" aria-label="主要導覽">
       <button class="nav-item active" data-target="checkin" type="button">
         <i class="fa-regular fa-square-check"></i>
@@ -272,13 +271,13 @@
         <i class="fa-regular fa-calendar"></i>
         <span>月曆排班</span>
       </button>
-      <button class="nav-item" data-target="pricing" type="button">
-        <i class="fa-solid fa-sliders"></i>
-        <span>家事定價</span>
-      </button>
       <button class="nav-item" data-target="stats" type="button">
         <i class="fa-solid fa-chart-simple"></i>
-        <span>月結統計</span>
+        <span>統計</span>
+      </button>
+      <button class="nav-item" data-target="pricing" type="button">
+        <i class="fa-solid fa-sliders"></i>
+        <span>設定</span>
       </button>
     </nav>
   </div>
@@ -311,7 +310,7 @@
         </p>
 
         <div class="form-group">
-          <label for="cf-desc">工作內容與標準（供 AI 估價參考）</label>
+          <label for="cf-desc">工作內容與標準（供 AI 估價與打卡驗收參考）</label>
           <textarea id="cf-desc" rows="2" placeholder="例：含洗鍋子、擦流理台與清廚餘濾網，約 15 分鐘"></textarea>
         </div>
 
@@ -319,8 +318,8 @@
           <div class="form-group">
             <label for="cf-task-mode">執行軌道</label>
             <select id="cf-task-mode">
-              <option value="assigned">排班必做（固定／輪值）</option>
-              <option value="open_pool">彈性公共（可認領／懸賞）</option>
+              <option value="assigned">排班必做（指定負責人）</option>
+              <option value="open_pool">彈性公共（雙方皆可做）</option>
             </select>
           </div>
           <div class="form-group">
@@ -332,6 +331,12 @@
               <option value="cooldown">完成後間隔天數</option>
             </select>
           </div>
+        </div>
+
+        <!-- 排班必做專用：指定負責人 -->
+        <div id="cf-assignee-group" class="form-group">
+          <label for="cf-assignee">指定負責人 <span class="req">*</span></label>
+          <select id="cf-assignee"></select>
         </div>
 
         <div class="form-row-2">
@@ -415,7 +420,7 @@
     </div>
   </div>
 
-  <!-- ==================== Modal 4：AI 估算相對倍數確認說明 ==================== -->
+  <!-- ==================== Modal 4：AI 估算相對倍數說明 ==================== -->
   <div id="ai-confirm-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-sheet">
       <div class="modal-head">
@@ -428,12 +433,12 @@
       </div>
       <div class="modal-form">
         <p class="card-desc">
-          此功能會將目前所有家事名稱與工作內容送交 AI，以<strong>「外包給專業家政人員的單次合理薪資比例」</strong>為客觀基準，對照已鎖定的單一錨點（1.0x）算出每項家事的建議難度倍數。
+          此功能會將目前所有家事名稱與工作內容送交 AI，以<strong>「外包給專業家政人員的單次合理薪資比例」</strong>為客觀基準，對照單一錨點（1.0x）算出每項家事的建議難度倍數。
         </p>
         <ul class="ai-explain-list">
           <li><strong>用途：</strong>替雙方建立客觀的初始參考值，省去從零填寫分數的麻煩。</li>
-          <li><strong>安全保證：</strong>僅會更新 AI 建議基準與尚未提交者的滑桿預設值，不會覆蓋已送出的盲配或歷史打卡點數。</li>
-          <li><strong>微調彈性：</strong>估算完成後，兩人仍可各自依真實體感在盲配頁自由調整倍數。</li>
+          <li><strong>安全保證：</strong>僅更新 AI 建議基準與尚未提交者的滑桿預設值，不影響已送出的分配或歷史紀錄。</li>
+          <li><strong>微調彈性：</strong>估算完成後，兩人仍可各自依真實體感自由調整倍數。</li>
         </ul>
         <div class="modal-actions">
           <button id="btn-cancel-ai-run" class="btn" type="button">先不要</button>
@@ -445,9 +450,32 @@
     </div>
   </div>
 
+  <!-- ==================== Modal 5：發送模式／分享降級說明 ==================== -->
+  <div id="send-mode-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3 class="card-title">
+          <i class="fa-regular fa-circle-question" style="color:var(--accent-sage);"></i> 戰報發送模式說明
+        </h3>
+        <button id="btn-close-send-mode-modal" class="icon-btn" type="button" aria-label="關閉">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-form">
+        <ul class="ai-explain-list">
+          <li><strong>直發就緒：</strong>從 LINE 群組或聊天室內點開連結時，送出打卡會<strong>直接一鍵發送</strong>戰報卡片至該聊天室，不需額外選擇對象。</li>
+          <li><strong>分享降級：</strong>當從外部瀏覽器（Chrome／Safari）或非聊天室入口開啟時，受限於 LINE 規範無法自動傳訊，送出打卡後點數依然會正常保存，並自動改跳出<strong>「手動選擇好友／群組分享」</strong>視窗。</li>
+        </ul>
+        <div class="modal-actions">
+          <button id="btn-ok-send-mode" class="btn btn-primary" type="button">知道了</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="app.js"></script>
   <script src="pricing.js"></script>
   <script src="checkin.js"></script>
+  <script src="calendar.js"></script>
 </body>
-
 </html>
